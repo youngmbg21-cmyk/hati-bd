@@ -2271,7 +2271,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
 };
 
 // ─── MODULE: COMMAND CENTER ────────────────────────────────────────────────────
-const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider,profileComplete,gatedModules,activityLog,contacts,saveToVault,hiddenModules}) => {
+const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider,profileComplete,gatedModules,activityLog,contacts,calendarEvents,saveToVault,hiddenModules,onOpenDocs}) => {
   const now=new Date();
   const hr=now.getHours();
   const greeting=hr<12?"Good morning":hr<17?"Good afternoon":"Good evening";
@@ -2279,6 +2279,58 @@ const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider
   const hidden=hiddenModules||[];
   const visibleSaved=saved.filter(s=>!hidden.includes(s.source));
   const total=visibleSaved.length;
+
+  // ── What actually needs you ──────────────────────────────────────────────
+  // The Control Tower answers "how is the pipeline flowing". This screen
+  // answers "what do I do today", so everything below resolves to a named
+  // company with an action attached, never a bare count.
+  const DAY = 24*60*60*1000;
+  const events = calendarEvents||[];
+
+  // Last time you did anything at all with a company.
+  const lastTouch = (card) => {
+    const entries = (activityLog||[]).filter(e=>e.pipelineCardId===(card.id||card.name));
+    if(entries.length) return new Date(Math.max(...entries.map(e=>new Date(e.loggedAt))));
+    return null;
+  };
+  const daysSinceTouch = (card) => {
+    const lt = lastTouch(card);
+    const from = lt || new Date(card.stageEnteredAt || card.savedAt || now);
+    return Math.floor((now - from)/DAY);
+  };
+
+  const isDead = (c) => ["PASS","DECLINED","SKIP"].includes((c.status||"").toUpperCase());
+  const isWon  = (c) => stageOf(c)==="decision";
+  const live   = visibleSaved.filter(c=>!isDead(c) && !isWon(c));
+
+  const todayKey = now.toISOString().slice(0,10);
+
+  const overdueEvents = events
+    .filter(e=>!e.completed && new Date(e.datetime) < now && !String(e.datetime).startsWith(todayKey))
+    .sort((a,b)=>new Date(a.datetime)-new Date(b.datetime));
+
+  const todayEvents = events
+    .filter(e=>!e.completed && String(e.datetime).startsWith(todayKey))
+    .sort((a,b)=>new Date(a.datetime)-new Date(b.datetime));
+
+  // A company already listed under Overdue or Booked today doesn't need a second
+  // nag further down — the diarised action is the thing to do.
+  const spokenFor = new Set([...overdueEvents, ...todayEvents].map(e=>e.cardId).filter(Boolean));
+  const notSpokenFor = (c) => !spokenFor.has(c.id) && !spokenFor.has(c.name);
+
+  // Contacted at least once, then went quiet.
+  const goingCold = live
+    .filter(c=>notSpokenFor(c) && lastTouch(c) && daysSinceTouch(c) >= 14)
+    .map(c=>({card:c, days:daysSinceTouch(c)}))
+    .sort((a,b)=>b.days-a.days);
+
+  // Saved a while ago and never actually approached — the quiet pipeline killer.
+  const neverContacted = live
+    .filter(c=>notSpokenFor(c) && !lastTouch(c) && daysSinceTouch(c) >= 3)
+    .map(c=>({card:c, days:daysSinceTouch(c), score: profile?scoreOpportunity(c,profile).total:0}))
+    .sort((a,b)=>b.score-a.score);
+
+  const needCount = overdueEvents.length + todayEvents.length + goingCold.length + neverContacted.length;
   const bySource={board:visibleSaved.filter(s=>s.source==="board").length,venture:visibleSaved.filter(s=>s.source==="venture").length,hustle:visibleSaved.filter(s=>s.source==="hustle").length,deal:visibleSaved.filter(s=>s.source==="deal").length,exec:visibleSaved.filter(s=>s.source==="exec").length};
   const topPursue=visibleSaved.filter(s=>s.status==="PURSUE"||s.status==="BUILD"||s.status==="HOT").slice(0,3);
   const [morningBrief,setMorningBrief]=useState(null);
@@ -2426,163 +2478,256 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
     {key:"deal",label:"ICP Scan",desc:"Your deepest, most precise search",color:"#f6c90e",icon:"📐"},
   ].filter(m=>!hidden.includes(m.key));
 
+  // Shared visual language with the Control Tower.
+  const s = {
+    card:  {background:t.card, border:"1px solid "+t.border, borderRadius:10, padding:"13px 15px"},
+    label: {fontSize:10, fontWeight:700, letterSpacing:"0.11em", color:t.textDim, marginBottom:9, textTransform:"uppercase"},
+    num:   {fontFamily:"'DM Mono',monospace", fontVariantNumeric:"tabular-nums", fontWeight:700},
+    meta:  {fontSize:11, color:t.textDim},
+    co:    {fontSize:13, fontWeight:700, color:t.text},
+    btn:   {...btn0, fontSize:11, fontWeight:600, padding:"4px 10px", borderRadius:6, border:"1px solid "+t.border, color:t.textMuted, background:"transparent", whiteSpace:"nowrap"},
+    btnPri:{...btn0, fontSize:11, fontWeight:700, padding:"4px 10px", borderRadius:6, border:"1px solid "+t.accent+"55", color:t.accent, background:t.accentDim, whiteSpace:"nowrap"},
+  };
+
+  // One action group — coloured header, then named rows.
+  const Group = ({tone, icon, title, note, count, children}) => (
+    <div style={{borderRadius:10, border:"1px solid "+t.border, overflow:"hidden", background:t.card}}>
+      <div style={{display:"flex", alignItems:"center", gap:9, padding:"7px 14px", borderBottom:"1px solid "+t.border, background:tone+"12"}}>
+        <span style={{fontSize:10, fontWeight:700, letterSpacing:"0.11em", textTransform:"uppercase", color:tone}}>{icon} {title}</span>
+        <span style={{...s.meta, flex:1, minWidth:0, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{note}</span>
+        <span style={{...s.num, fontSize:12, color:tone, flexShrink:0}}>{count}</span>
+      </div>
+      <div>{children}</div>
+    </div>
+  );
+
+  const Row = ({tone, badge, title, sub, actions}) => (
+    <div style={{display:"flex", alignItems:"center", gap:11, padding:"9px 14px", borderBottom:"1px solid "+t.border+"55"}}>
+      <span style={{width:3, alignSelf:"stretch", borderRadius:2, background:tone, flexShrink:0}}/>
+      {badge!=null && <span style={{...s.num, fontSize:11, minWidth:42, textAlign:"center", padding:"3px 0", borderRadius:20, background:tone+"20", color:tone, flexShrink:0}}>{badge}</span>}
+      <span style={{flex:1, minWidth:0}}>
+        <span style={{...s.co, display:"block", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{title}</span>
+        <span style={{...s.meta, display:"block", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{sub}</span>
+      </span>
+      {actions && <span style={{display:"flex", gap:5, flexShrink:0}}>{actions}</span>}
+    </div>
+  );
+
+  const goPipeline = ()=>setActiveModule&&setActiveModule("pipeline");
+  const goCalendar = ()=>setActiveModule&&setActiveModule("calendar");
+  const fmtTime = dt => new Date(dt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+
   return (
-    <div style={{display:"flex",flexDirection:"column",height:"100%",minHeight:0}}>
-      {/* Greeting */}
-      <div style={{marginBottom:16}}>
+    <div style={{display:"flex",flexDirection:"column",gap:11}}>
+
+      {/* ── Greeting ── */}
+      <div>
         <div style={{fontSize:isMobile?18:20,fontWeight:800,color:t.text,marginBottom:3}}>
-          {hr<12?"☀️":hr<17?"🌤":"🌙"} {hr<12?"Good morning":hr<17?"Good afternoon":"Good evening"}{name?", "+name:""}
+          {hr<12?"☀️":hr<17?"🌤":"🌙"} {greeting}{name?", "+name:""}
         </div>
-        <div style={{fontSize:15,color:t.textMuted}}>Here's where your pilot hunt stands on {now.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})}.</div>
-        <div style={{display:"flex",gap:8,marginTop:8,flexWrap:"wrap"}}>
-          <button onClick={generateBrief} disabled={briefLoading} style={{...btn0,display:"inline-flex",alignItems:"center",gap:7,padding:"8px 14px",borderRadius:8,fontSize:15,fontWeight:700,background:briefLoading?t.input:"linear-gradient(135deg,"+t.accent+"20,"+t.indigo+"20)",border:"1px solid "+(briefLoading?t.border:t.accent+"40"),color:briefLoading?t.textDim:t.accent}}>
-            {briefLoading?<><Ic.Loader2 size={13}/> Generating brief…</>:<><Ic.Zap size={13}/> Morning Brief</>}
+        <div style={{fontSize:13,color:t.textMuted}}>
+          {now.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})} · {total} {total===1?"company":"companies"} tracked
+        </div>
+        <div style={{display:"flex",gap:8,marginTop:10,flexWrap:"wrap"}}>
+          <button onClick={generateBrief} disabled={briefLoading} style={{...btn0,display:"inline-flex",alignItems:"center",gap:7,padding:"7px 13px",borderRadius:8,fontSize:12,fontWeight:700,background:briefLoading?t.input:t.accentDim,border:"1px solid "+(briefLoading?t.border:t.accent+"40"),color:briefLoading?t.textDim:t.accent}}>
+            {briefLoading?<><Ic.Loader2 size={12}/> Writing brief…</>:<><Ic.Zap size={12}/> Morning Brief</>}
           </button>
-          <button onClick={generateWeeklyDigest} disabled={digestLoading} style={{...btn0,display:"inline-flex",alignItems:"center",gap:7,padding:"8px 14px",borderRadius:8,fontSize:15,fontWeight:700,background:digestLoading?t.input:"linear-gradient(135deg,#38bdf820,#818cf820)",border:"1px solid "+(digestLoading?t.border:"#38bdf840"),color:digestLoading?t.textDim:"#38bdf8"}}>
-            {digestLoading?<><Ic.Loader2 size={13}/> Generating digest…</>:<><Ic.BarChart2 size={13}/> Weekly Digest</>}
+          <button onClick={generateWeeklyDigest} disabled={digestLoading} style={{...btn0,display:"inline-flex",alignItems:"center",gap:7,padding:"7px 13px",borderRadius:8,fontSize:12,fontWeight:700,background:digestLoading?t.input:"#38bdf815",border:"1px solid "+(digestLoading?t.border:"#38bdf840"),color:digestLoading?t.textDim:"#38bdf8"}}>
+            {digestLoading?<><Ic.Loader2 size={12}/> Writing digest…</>:<><Ic.BarChart2 size={12}/> Weekly Digest</>}
           </button>
         </div>
-        {morningBrief&&<div style={{marginTop:12,padding:"14px 16px",background:t.card,border:"1px solid "+t.accent+"25",borderRadius:10,fontSize:15,color:t.textMuted,lineHeight:1.8}}>
-          <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:t.accent,marginBottom:8}}>TODAY'S BRIEF</div>
-          {renderMD(morningBrief,t)}
-          <button onClick={()=>setMorningBrief(null)} style={{...btn0,marginTop:10,fontSize:15,color:t.textDim,background:"transparent",padding:0}}>Dismiss</button>
+
+        {morningBrief&&<div style={{...s.card,marginTop:11,borderColor:t.accent+"30"}}>
+          <div style={{...s.label,color:t.accent}}>Today's brief</div>
+          <div style={{fontSize:13,color:t.textMuted,lineHeight:1.75}}>{renderMD(morningBrief,t)}</div>
+          <button onClick={()=>setMorningBrief(null)} style={{...btn0,marginTop:9,fontSize:11,color:t.textDim,background:"transparent",padding:0}}>Dismiss</button>
         </div>}
-        {weeklyDigest&&<div style={{marginTop:12,padding:"14px 16px",background:t.card,border:"1px solid #38bdf825",borderRadius:10,fontSize:15,color:t.textMuted,lineHeight:1.8}}>
-          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
-            <span style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:"#38bdf8"}}>WEEKLY DIGEST</span>
-            <span style={{fontSize:11,color:t.textDim,marginLeft:2}}>{new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}</span>
+
+        {weeklyDigest&&<div style={{...s.card,marginTop:11,borderColor:"#38bdf830"}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+            <span style={{...s.label,margin:0,color:"#38bdf8"}}>Weekly digest</span>
+            <span style={s.meta}>{now.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}</span>
             {saveToVault&&<button onClick={()=>{
               saveToVault({
-                title:"Weekly Digest — "+new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}),
-                docTypeLabel:"Weekly Digest",
-                content: weeklyDigest,
-                contentType:"document",
-                sourceOpportunity:"Home",
+                title:"Weekly Digest — "+now.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}),
+                docTypeLabel:"Weekly Digest", content:weeklyDigest, contentType:"document", sourceOpportunity:"Home",
               });
-              setDigestSaved(true);
-              setTimeout(()=>setDigestSaved(false),2500);
-            }} style={{...btn0,display:"inline-flex",alignItems:"center",gap:4,fontSize:11,fontWeight:700,padding:"2px 9px",borderRadius:4,background:digestSaved?"#38bdf820":"transparent",border:"1px solid "+(digestSaved?"#38bdf850":"#38bdf830"),color:"#38bdf8",marginLeft:"auto"}}>
-              <Ic.Archive size={11}/>{digestSaved?"Saved!":"Save to Vault"}
+              setDigestSaved(true); setTimeout(()=>setDigestSaved(false),2500);
+            }} style={{...s.btn,marginLeft:"auto",borderColor:"#38bdf840",color:"#38bdf8"}}>
+              <Ic.Archive size={10}/> {digestSaved?"Saved":"Save to Vault"}
             </button>}
           </div>
-          {renderMD(weeklyDigest,t)}
-          <button onClick={()=>setWeeklyDigest(null)} style={{...btn0,marginTop:10,fontSize:15,color:t.textDim,background:"transparent",padding:0}}>Dismiss</button>
+          <div style={{fontSize:13,color:t.textMuted,lineHeight:1.75}}>{renderMD(weeklyDigest,t)}</div>
+          <button onClick={()=>setWeeklyDigest(null)} style={{...btn0,marginTop:9,fontSize:11,color:t.textDim,background:"transparent",padding:0}}>Dismiss</button>
         </div>}
       </div>
 
-      {/* Pipeline summary */}
-      <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:8,marginBottom:16,position:"sticky",top:0,zIndex:3,background:t.bg,paddingTop:4,paddingBottom:4}}>
-        {(() => {
-          const inConv=visibleSaved.filter(s=>stageOf(s)==="talking").length;
-          const agreed=visibleSaved.filter(s=>stageOf(s)==="decision").length;
-          const needsChase=visibleSaved.filter(s=>{
-            if(!s.savedAt) return false;
-            const days=(Date.now()-new Date(s.savedAt).getTime())/(1000*60*60*24);
-            const touched=(activityLog||[]).some(e=>e.pipelineCardId===(s.id||s.name));
-            return days>7 && !touched && s.status!=="PASS" && s.status!=="DECLINED";
-          }).length;
-          return [
-            {label:"Companies Tracked",value:total,color:t.accent},
-            {label:"In Conversation",value:inConv,color:"#fb923c"},
-            {label:"Pilot Agreed",value:agreed,color:"#6ee7b7"},
-            {label:"Needs Follow-up",value:needsChase,color:"#f6c90e"},
-          ];
-        })().map((stat,i)=>(
-          <div key={i} style={{background:t.card,border:"1px solid "+stat.color+"25",borderRadius:8,padding:"10px 12px"}}>
-            <div style={{fontSize:isMobile?20:22,fontWeight:800,color:stat.color,fontFamily:"'DM Mono',monospace"}}>{stat.value}</div>
-            <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.06em",color:t.textDim,marginTop:3}}>{stat.label.toUpperCase()}</div>
+      {/* ── The headline: how much needs you ── */}
+      <div style={{display:"flex",alignItems:"baseline",gap:11,flexWrap:"wrap",padding:"1px 2px"}}>
+        <span style={{...s.num,fontSize:30,color:needCount?t.text:t.textDim,lineHeight:1}}>{needCount}</span>
+        <span style={{fontSize:14,fontWeight:650,color:t.text}}>
+          {needCount===0 ? "nothing needs you right now" : needCount===1 ? "thing needs you today" : "things need you today"}
+        </span>
+      </div>
+
+      {/* ── Action groups ── */}
+      {needCount===0 ? (
+        <div style={{...s.card,textAlign:"center",padding:"30px 20px"}}>
+          <div style={{fontSize:30,marginBottom:9}}>✓</div>
+          <div style={{fontSize:14,fontWeight:650,color:t.text,marginBottom:6}}>You're on top of everything</div>
+          <div style={{fontSize:12,color:t.textMuted,maxWidth:380,margin:"0 auto",lineHeight:1.65}}>
+            {total===0
+              ? "Nothing in the pipeline yet. Run a search below to find your first companies."
+              : "Every company has been contacted recently and nothing is overdue. Good moment to add new companies to the top of the funnel."}
           </div>
-        ))}
-      </div>
-
-      {/* Top prospects */}
-      {topPursue.length>0&&<div style={{marginBottom:16}}>
-        <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:8}}>TOP PROSPECTS RIGHT NOW</div>
-        <div style={{display:"flex",flexDirection:"column",gap:8}}>
-          {topPursue.map((item,i)=>{
-            const moduleC={board:"#6ee7b7",venture:"#818cf8",hustle:"#fb923c",exec:"#c084fc",deal:"#f6c90e"}[item.source]||"#f6c90e";
-            return <div key={i} style={{background:t.card,border:"1px solid "+t.border,borderLeft:"3px solid "+moduleC,borderRadius:7,padding:"8px 11px",display:"flex",alignItems:"center",gap:10}}>
-              <div style={{flex:1,minWidth:0}}>
-                <div style={{fontSize:15,fontWeight:700,color:t.text}}>{item.name}</div>
-                <div style={{fontSize:15,color:t.textMuted,marginTop:2}}>{item.city&&item.city+", "}{item.region} · {item.sector}</div>
-              </div>
-              <span style={{fontSize:15,fontWeight:700,padding:"3px 8px",borderRadius:4,background:moduleC+"20",color:moduleC}}>{sourceLabel(item.source)}</span>
-            </div>;
-          })}
         </div>
-      </div>}
+      ) : (
+        <div style={{display:"flex",flexDirection:"column",gap:9}}>
 
-      {/* Module launcher */}
-      <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:8}}>START A SEARCH</div>
-      <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr 1fr":"repeat(5,1fr)",gap:8}}>
-        {modules.map(m=>(
-          <button key={m.key} onClick={()=>{ if(!profileComplete&&gatedModules&&gatedModules.includes(m.key)) return; setActiveModule(m.key); }} style={{...btn0,padding:"12px 12px",background:t.card,border:"1px solid "+m.color+"25",borderRadius:8,textAlign:"left",cursor:!profileComplete&&gatedModules&&gatedModules.includes(m.key)?"not-allowed":"pointer",transition:"all 0.2s",opacity:!profileComplete&&gatedModules&&gatedModules.includes(m.key)?0.45:1}} title={!profileComplete&&gatedModules&&gatedModules.includes(m.key)?"Complete your profile in Settings first":m.label}>
-            <div style={{fontSize:20,marginBottom:6}}>{m.icon}</div>
-            <div style={{fontSize:15,fontWeight:700,color:t.text,marginBottom:3}}>{m.label}</div>
-            <div style={{fontSize:15,color:t.textMuted,lineHeight:1.4}}>{m.desc}</div>
-            <div style={{marginTop:10,fontSize:15,fontWeight:700,color:m.color,display:"flex",alignItems:"center",gap:4}}>Open <Ic.ChevronRight size={10} color={m.color}/></div>
-          </button>
-        ))}
-      </div>
+          {overdueEvents.length>0 && (
+            <Group tone={t.coral} icon="⏰" title="Overdue" note="actions you've already missed" count={overdueEvents.length}>
+              {overdueEvents.slice(0,4).map(e=>(
+                <Row key={e.id} tone={t.coral}
+                  badge={Math.max(1,Math.floor((now-new Date(e.datetime))/DAY))+"d"}
+                  title={e.cardName||"Untitled"}
+                  sub={<>{e.actionType} was due {new Date(e.datetime).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}{e.cardRegion?" · "+e.cardRegion:""}</>}
+                  actions={<><button onClick={goCalendar} style={s.btnPri}>Reschedule</button><button onClick={goPipeline} style={s.btn}>Open</button></>}/>
+              ))}
+              {overdueEvents.length>4 && <div style={{...s.meta,padding:"8px 14px"}}>+{overdueEvents.length-4} more in the Calendar</div>}
+            </Group>
+          )}
 
-      {/* Smart Notifications */}
-      {(()=>{
-        const alerts = [];
+          {todayEvents.length>0 && (
+            <Group tone={t.accent} icon="📆" title="Booked today" note="from your calendar" count={todayEvents.length}>
+              {todayEvents.map(e=>(
+                <Row key={e.id} tone={t.accent}
+                  badge={fmtTime(e.datetime)}
+                  title={e.cardName||"Untitled"}
+                  sub={<>{e.actionType}{e.cardRegion?" · "+e.cardRegion:""}{e.notes?" · "+e.notes:""}</>}
+                  actions={<button onClick={goCalendar} style={s.btnPri}>Open</button>}/>
+              ))}
+            </Group>
+          )}
 
-        // Nobody has touched these in a while
-        const staleItems = saved.filter(s=>{
-          if(!s.savedAt) return false;
-          const days = (Date.now()-new Date(s.savedAt).getTime())/(1000*60*60*24);
-          const touched = (activityLog||[]).some(e=>e.pipelineCardId===(s.id||s.name));
-          return days>14 && !touched && s.status!=="PASS" && s.status!=="DECLINED";
-        });
-        if(staleItems.length>0) alerts.push({icon:"⏰",color:t.amber,label:"GOING COLD",msg:staleItems.length+" "+(staleItems.length===1?"company has":"companies have")+" sat untouched for 14+ days — "+staleItems.slice(0,2).map(s=>s.name).join(", ")+(staleItems.length>2?" and others":"")+". Either contact them or mark them PASS."});
+          {goingCold.length>0 && (
+            <Group tone={t.amber} icon="🌡" title="Going cold" note="no contact in 14+ days" count={goingCold.length}>
+              {goingCold.slice(0,4).map(({card,days})=>(
+                <Row key={card.id||card.name} tone={t.amber}
+                  badge={days+"d"}
+                  title={card.name}
+                  sub={<>{(KANBAN_STAGES.find(k=>k.key===stageOf(card))||{}).label}{card.region?" · "+card.region:""}{profile?" · fit "+scoreOpportunity(card,profile).total+"/100":""}</>}
+                  actions={<>{onOpenDocs&&<button onClick={()=>onOpenDocs(card)} style={s.btnPri}>Draft nudge</button>}<button onClick={goPipeline} style={s.btn}>Open</button></>}/>
+              ))}
+              {goingCold.length>4 && <div style={{...s.meta,padding:"8px 14px"}}>+{goingCold.length-4} more going quiet — see the Pipeline</div>}
+            </Group>
+          )}
 
-        // Strong fit but not being pursued
-        const highScoreUnpursued = saved.filter(s=>{
-          const score = profile?scoreOpportunity(s,profile).total:0;
-          return score>=80 && s.status!=="PURSUE" && s.status!=="ACTIVE" && s.status!=="HOT";
-        });
-        if(highScoreUnpursued.length>0) alerts.push({icon:"⭐",color:"#10b981",label:"STRONG FIT, NOT BEING CHASED",msg:highScoreUnpursued[0].name+" scores "+(profile?scoreOpportunity(highScoreUnpursued[0],profile).total:0)+"/100 but is marked "+(highScoreUnpursued[0].status||"unsorted")+". Worth moving to PURSUE."});
+          {neverContacted.length>0 && (
+            <Group tone={t.indigo} icon="📭" title="Never contacted" note="saved but never approached · best fit first" count={neverContacted.length}>
+              {neverContacted.slice(0,4).map(({card,days,score})=>(
+                <Row key={card.id||card.name} tone={t.indigo}
+                  badge={score?score:"—"}
+                  title={card.name}
+                  sub={<>saved {days} days ago{card.region?" · "+card.region:""}{card.sector?" · "+card.sector:""}</>}
+                  actions={<>{onOpenDocs&&<button onClick={()=>onOpenDocs(card)} style={s.btnPri}>Write intro</button>}<button onClick={goPipeline} style={s.btn}>Open</button></>}/>
+              ))}
+              {neverContacted.length>4 && <div style={{...s.meta,padding:"8px 14px"}}>+{neverContacted.length-4} more waiting on a first approach</div>}
+            </Group>
+          )}
 
-        // Product profile not filled in — everything downstream will be vague
-        if(!(profile.productSummary||"").trim()||!(profile.problemSolved||"").trim())
-          alerts.push({icon:"📦",color:t.amber,label:"PRODUCT PROFILE INCOMPLETE",msg:"The AI can only find companies that need HaTi if it knows what HaTi does. Fill in the Product Profile in Settings — every scan and document depends on it."});
+        </div>
+      )}
 
-        // Conversations in flight but nothing booked
-        const talking = saved.filter(s=>stageOf(s)==="talking");
-        const upcoming = (()=>{try{return (storage.get("oos-calendar-events")||[]).filter(e=>!e.completed&&new Date(e.datetime)>new Date());}catch{return [];}})();
-        if(talking.length>0 && upcoming.length===0)
-          alerts.push({icon:"📆",color:"#fb923c",label:"NO NEXT STEP BOOKED",msg:"You have "+talking.length+" "+(talking.length===1?"conversation":"conversations")+" in flight but nothing in the calendar. Deals stall when the next meeting isn't booked."});
-
-        // Pilot goal pacing
-        if(profile.targetPilots>0){
-          const signed=profile.pilotsSigned||0;
-          const monthsLeft=Math.max(1,Math.round((new Date((profile.goalYear||new Date().getFullYear()+1),11,31)-new Date())/(1000*60*60*24*30)));
-          const needed=Math.max(0,profile.targetPilots-signed);
-          if(needed>0) alerts.push({icon:"📈",color:t.indigo,label:"PILOT TARGET",msg:needed+" more "+(needed===1?"pilot":"pilots")+" needed by "+(profile.goalYear||"")+" — about "+(needed/monthsLeft).toFixed(1)+" per month. You have "+saved.length+" "+(saved.length===1?"company":"companies")+" in the pipeline to work with."});
-        }
-
-        // Empty pipeline
-        if(saved.length===0 && (profile.productSummary||"").trim())
-          alerts.push({icon:"🎯",color:t.accent,label:"NOTHING IN THE PIPELINE",msg:"Run Pilot Finder or Pain Signals to build your first list of companies to approach."});
-
-        if(alerts.length===0) return null;
-        return <div style={{marginTop:14}}>
-          <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:8}}>SMART ALERTS</div>
-          <div style={{display:"flex",flexDirection:"column",gap:8}}>
-            {alerts.map((a,i)=>(
-              <div key={i} style={{padding:"8px 10px",background:a.color+"12",border:"1px solid "+a.color+"30",borderRadius:7,display:"flex",gap:8,alignItems:"flex-start"}}>
-                <span style={{fontSize:15,flexShrink:0,lineHeight:1.4}}>{a.icon}</span>
-                <div>
-                  <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.06em",color:a.color,marginBottom:2}}>{a.label}</div>
-                  <div style={{fontSize:15,color:t.textMuted,lineHeight:1.5}}>{a.msg}</div>
-                </div>
+      {/* ── Numbers strip, deliberately quiet ── */}
+      {total>0 && (()=>{
+        const inConv = visibleSaved.filter(c=>stageOf(c)==="talking").length;
+        const agreed = visibleSaved.filter(c=>stageOf(c)==="decision").length;
+        const touchedThisWeek = new Set((activityLog||[])
+          .filter(e=>new Date(e.loggedAt) >= new Date(now.getTime()-7*DAY))
+          .map(e=>e.pipelineCardId)).size;
+        const cells = [
+          {k:"Tracked", v:total, c:t.text},
+          {k:"In conversation", v:inConv, c:inConv?t.amber:t.textDim},
+          {k:"Pilot agreed", v:agreed, c:agreed?t.accent:t.textDim},
+          {k:"Touched this week", v:touchedThisWeek, c:touchedThisWeek?t.text:t.textDim},
+          {k:"Toward target", v:(profile.pilotsSigned||0)+(profile.targetPilots?"/"+profile.targetPilots:""), c:t.accent},
+        ];
+        return (
+          <div style={{display:"flex",flexWrap:"wrap",borderRadius:10,border:"1px solid "+t.border,overflow:"hidden",background:t.surface}}>
+            {cells.map((c,i)=>(
+              <div key={c.k} onClick={goPipeline} style={{flex:"1 1 130px",padding:"9px 13px",borderRight:i<cells.length-1?"1px solid "+t.border:"none",cursor:"pointer"}}>
+                <div style={{...s.num,fontSize:17,color:c.c,lineHeight:1.15}}>{c.v}</div>
+                <div style={{...s.label,margin:"2px 0 0",fontSize:9}}>{c.k}</div>
               </div>
             ))}
           </div>
-        </div>;
+        );
       })()}
+
+      {/* ── Launcher ── */}
+      <div>
+        <div style={s.label}>Start a search</div>
+        <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr 1fr":"repeat(5,1fr)",gap:9}}>
+          {modules.map(m=>{
+            const locked = !profileComplete && gatedModules && gatedModules.includes(m.key);
+            return (
+              <button key={m.key} onClick={()=>{ if(!locked) setActiveModule(m.key); }}
+                title={locked?"Fill in your Product Profile in Settings first":m.label}
+                style={{...btn0,padding:"11px 12px",background:t.card,border:"1px solid "+m.color+"25",borderRadius:10,textAlign:"left",cursor:locked?"not-allowed":"pointer",opacity:locked?0.45:1,transition:"border-color 0.15s"}}>
+                <div style={{fontSize:17,marginBottom:6}}>{m.icon}</div>
+                <div style={{fontSize:12.5,fontWeight:700,color:t.text,marginBottom:3}}>{m.label}</div>
+                <div style={{fontSize:11,color:t.textMuted,lineHeight:1.45}}>{m.desc}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ── Anything that isn't a company-level action ── */}
+      {(()=>{
+        const notes = [];
+
+        if(!(profile.productSummary||"").trim() || !(profile.problemSolved||"").trim())
+          notes.push({tone:t.amber, icon:"📦", label:"Product profile incomplete",
+            msg:"The AI can only spot companies that need HaTi if it knows what HaTi is. Fill it in under Settings — every search and document is built from it.",
+            action:{label:"Open Settings", go:()=>setActiveModule&&setActiveModule("settings")}});
+
+        if(total>0 && !isMobile){
+          const strong = visibleSaved.filter(c=>{
+            const sc = profile?scoreOpportunity(c,profile).total:0;
+            return sc>=80 && !["PURSUE","ACTIVE","HOT"].includes((c.status||"").toUpperCase());
+          });
+          if(strong.length>0) notes.push({tone:t.accent, icon:"⭐", label:"Strong fit, not being chased",
+            msg:strong[0].name+" scores "+scoreOpportunity(strong[0],profile).total+"/100 but is marked "+(strong[0].status||"unsorted")+(strong.length>1?", along with "+(strong.length-1)+" other"+(strong.length>2?"s":""):"")+".",
+            action:{label:"Open Pipeline", go:goPipeline}});
+        }
+
+        if(profile.targetPilots>0){
+          const remaining = Math.max(0,(profile.targetPilots||0)-(profile.pilotsSigned||0));
+          const months = Math.max(1, Math.round((new Date((profile.goalYear||now.getFullYear()+1),11,31)-now)/(30*DAY)));
+          if(remaining>0) notes.push({tone:t.indigo, icon:"📈", label:"Pilot target",
+            msg:remaining+" more "+(remaining===1?"pilot":"pilots")+" by "+(profile.goalYear||"")+" — about "+(remaining/months).toFixed(1)+" a month. See how the funnel is converting in the Control Tower.",
+            action:{label:"Open Control Tower", go:()=>setActiveModule&&setActiveModule("tower")}});
+        }
+
+        if(notes.length===0) return null;
+        return (
+          <div style={{display:"flex",flexDirection:"column",gap:8}}>
+            <div style={s.label}>Worth knowing</div>
+            {notes.map((n,i)=>(
+              <div key={i} style={{padding:"10px 13px",background:n.tone+"0f",border:"1px solid "+n.tone+"30",borderRadius:9,display:"flex",gap:10,alignItems:"flex-start",flexWrap:"wrap"}}>
+                <span style={{fontSize:14,flexShrink:0,lineHeight:1.5}}>{n.icon}</span>
+                <div style={{flex:1,minWidth:200}}>
+                  <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.1em",textTransform:"uppercase",color:n.tone,marginBottom:3}}>{n.label}</div>
+                  <div style={{fontSize:12.5,color:t.textMuted,lineHeight:1.6}}>{n.msg}</div>
+                </div>
+                {n.action && <button onClick={n.action.go} style={{...s.btn,flexShrink:0}}>{n.action.label}</button>}
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
     </div>
   );
 };
@@ -7805,7 +7950,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
           {/* Single-column pages get their own scroll context */}
           {(activeModule==="home"||activeModule==="tower"||activeModule==="settings"||activeModule==="pipeline"||activeModule==="calendar"||activeModule==="vault"||activeModule==="contacts")&&
             <div style={{flex:1,overflowY:"auto",minHeight:0}}>
-              {activeModule==="home"&&<CommandCenter t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} saveToVault={saveToVault} hiddenModules={hiddenModules}/>}
+              {activeModule==="home"&&<CommandCenter t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem}/>}
               {activeModule==="tower"&&<ControlTowerModule t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
               {activeModule==="pipeline"&&<PipelineModule t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
