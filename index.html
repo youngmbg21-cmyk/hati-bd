@@ -1685,16 +1685,16 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
       {/* Results */}
       <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",overflow:"hidden",maxHeight:"calc(100vh - 58px)",minHeight:0}}>
         <ProfileNudge profile={profile} t={t}/>
-        <div style={{flexShrink:0,display:"flex",marginBottom:8,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border}}>
+        <div style={{flexShrink:0,alignSelf:"flex-start",display:"inline-flex",marginBottom:9,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border,maxWidth:"100%"}}>
           {[{key:"board",label:"Found",count:boardResults.length},{key:"saved",label:"Saved",count:bsSaved.length}].map(({key,label,count})=>(
-            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:1,padding:isMobile?"12px 6px":"9px 8px",borderRadius:6,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",gap:5,background:tab===key?moduleColor+"15":"transparent",color:tab===key?moduleColor:t.textMuted}}>
-              {label}{count>0&&<span style={{fontSize:15,fontWeight:700,padding:"1px 5px",borderRadius:8,background:tab===key?moduleColor+"25":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
+            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:isMobile?"1 1 0":"0 0 auto",minWidth:isMobile?0:104,padding:isMobile?"10px 6px":"7px 14px",borderRadius:6,fontSize:12.5,fontWeight:650,letterSpacing:"0.01em",display:"flex",alignItems:"center",justifyContent:"center",gap:6,background:tab===key?moduleColor+"18":"transparent",color:tab===key?moduleColor:t.textMuted}}>
+              {label}{count>0&&<span style={{fontFamily:"'DM Mono',monospace",fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:20,background:tab===key?moduleColor+"28":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
             </button>
           ))}
         </div>
         <div style={{flexShrink:0,display:"flex",gap:5,marginBottom:8,flexWrap:"wrap"}}>
           {["ALL","PURSUE","WATCH","PASS"].map(s=>(
-            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"15":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textMuted}}>{s}</button>
+            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"18":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textDim}}>{s}</button>
           ))}
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0}}>
@@ -1812,16 +1812,16 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
       </div>
       <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",overflow:"hidden",maxHeight:"calc(100vh - 58px)",minHeight:0}}>
         <ProfileNudge profile={profile} t={t}/>
-        <div style={{flexShrink:0,display:"flex",marginBottom:8,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border}}>
+        <div style={{flexShrink:0,alignSelf:"flex-start",display:"inline-flex",marginBottom:9,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border,maxWidth:"100%"}}>
           {[{key:"ventures",label:"Partners",count:ventures.length},{key:"saved",label:"Saved",count:vsSaved.length}].map(({key,label,count})=>(
-            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:1,padding:isMobile?"12px 6px":"9px 8px",borderRadius:6,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",gap:5,background:tab===key?moduleColor+"15":"transparent",color:tab===key?moduleColor:t.textMuted}}>
-              {label}{count>0&&<span style={{fontSize:15,fontWeight:700,padding:"1px 5px",borderRadius:8,background:tab===key?moduleColor+"25":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
+            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:isMobile?"1 1 0":"0 0 auto",minWidth:isMobile?0:104,padding:isMobile?"10px 6px":"7px 14px",borderRadius:6,fontSize:12.5,fontWeight:650,letterSpacing:"0.01em",display:"flex",alignItems:"center",justifyContent:"center",gap:6,background:tab===key?moduleColor+"18":"transparent",color:tab===key?moduleColor:t.textMuted}}>
+              {label}{count>0&&<span style={{fontFamily:"'DM Mono',monospace",fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:20,background:tab===key?moduleColor+"28":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
             </button>
           ))}
         </div>
         <div style={{flexShrink:0,display:"flex",gap:5,marginBottom:8,flexWrap:"wrap"}}>
           {["ALL","PURSUE","WATCH","PASS"].map(s=>(
-            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"15":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textMuted}}>{s}</button>
+            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"18":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textDim}}>{s}</button>
           ))}
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0}}>
@@ -1962,16 +1962,16 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
       </div>
       <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",overflow:"hidden",maxHeight:"calc(100vh - 58px)",minHeight:0}}>
         <ProfileNudge profile={profile} t={t}/>
-        <div style={{flexShrink:0,display:"flex",marginBottom:8,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border}}>
+        <div style={{flexShrink:0,alignSelf:"flex-start",display:"inline-flex",marginBottom:9,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border,maxWidth:"100%"}}>
           {[{key:"roles",label:"Buyers",count:esResults.length},{key:"saved",label:"Saved",count:esSaved.length}].map(({key,label,count})=>(
-            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:1,padding:isMobile?"12px 6px":"9px 8px",borderRadius:6,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",gap:5,background:tab===key?moduleColor+"15":"transparent",color:tab===key?moduleColor:t.textMuted}}>
-              {label}{count>0&&<span style={{fontSize:15,fontWeight:700,padding:"1px 5px",borderRadius:8,background:tab===key?moduleColor+"25":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
+            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:isMobile?"1 1 0":"0 0 auto",minWidth:isMobile?0:104,padding:isMobile?"10px 6px":"7px 14px",borderRadius:6,fontSize:12.5,fontWeight:650,letterSpacing:"0.01em",display:"flex",alignItems:"center",justifyContent:"center",gap:6,background:tab===key?moduleColor+"18":"transparent",color:tab===key?moduleColor:t.textMuted}}>
+              {label}{count>0&&<span style={{fontFamily:"'DM Mono',monospace",fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:20,background:tab===key?moduleColor+"28":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
             </button>
           ))}
         </div>
         <div style={{flexShrink:0,display:"flex",gap:5,marginBottom:8,flexWrap:"wrap"}}>
           {["ALL","HOT","WARM","COLD"].map(s=>(
-            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"15":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textMuted}}>{s}</button>
+            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"18":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textDim}}>{s}</button>
           ))}
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0}}>
@@ -2087,16 +2087,16 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
       </div>
       <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",overflow:"hidden",maxHeight:"calc(100vh - 58px)",minHeight:0}}>
         <ProfileNudge profile={profile} t={t}/>
-        <div style={{flexShrink:0,display:"flex",marginBottom:8,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border}}>
+        <div style={{flexShrink:0,alignSelf:"flex-start",display:"inline-flex",marginBottom:9,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border,maxWidth:"100%"}}>
           {[{key:"hustles",label:"Live Signals",count:hustles.length},{key:"saved",label:"Saved",count:shSaved.length}].map(({key,label,count})=>(
-            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:1,padding:isMobile?"12px 6px":"9px 8px",borderRadius:6,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",gap:5,background:tab===key?moduleColor+"15":"transparent",color:tab===key?moduleColor:t.textMuted}}>
-              {label}{count>0&&<span style={{fontSize:15,fontWeight:700,padding:"1px 5px",borderRadius:8,background:tab===key?moduleColor+"25":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
+            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:isMobile?"1 1 0":"0 0 auto",minWidth:isMobile?0:104,padding:isMobile?"10px 6px":"7px 14px",borderRadius:6,fontSize:12.5,fontWeight:650,letterSpacing:"0.01em",display:"flex",alignItems:"center",justifyContent:"center",gap:6,background:tab===key?moduleColor+"18":"transparent",color:tab===key?moduleColor:t.textMuted}}>
+              {label}{count>0&&<span style={{fontFamily:"'DM Mono',monospace",fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:20,background:tab===key?moduleColor+"28":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
             </button>
           ))}
         </div>
         <div style={{flexShrink:0,display:"flex",gap:5,marginBottom:8,flexWrap:"wrap"}}>
           {["ALL","HOT","WARM","COLD"].map(s=>(
-            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"15":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textMuted}}>{s}</button>
+            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"18":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textDim}}>{s}</button>
           ))}
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0}}>
@@ -2244,17 +2244,17 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
       </div>
 
       <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",overflow:"hidden",maxHeight:"calc(100vh - 58px)",minHeight:0}}>
-        <div style={{flexShrink:0,display:"flex",marginBottom:8,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border}}>
+        <div style={{flexShrink:0,alignSelf:"flex-start",display:"inline-flex",marginBottom:9,background:t.surface,borderRadius:8,padding:3,border:"1px solid "+t.border,maxWidth:"100%"}}>
         <ProfileNudge profile={profile} t={t}/>
           {[{key:"deals",label:"Matches",count:deals.length},{key:"saved",label:"Saved",count:dmSaved.length}].map(({key,label,count})=>(
-            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:1,padding:isMobile?"12px 6px":"9px 8px",borderRadius:6,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",gap:5,background:tab===key?moduleColor+"15":"transparent",color:tab===key?moduleColor:t.textMuted}}>
-              {label}{count>0&&<span style={{fontSize:15,fontWeight:700,padding:"1px 5px",borderRadius:8,background:tab===key?moduleColor+"25":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
+            <button key={key} onClick={()=>{setTab(key);setStatusFilter("ALL");}} style={{...btn0,flex:isMobile?"1 1 0":"0 0 auto",minWidth:isMobile?0:104,padding:isMobile?"10px 6px":"7px 14px",borderRadius:6,fontSize:12.5,fontWeight:650,letterSpacing:"0.01em",display:"flex",alignItems:"center",justifyContent:"center",gap:6,background:tab===key?moduleColor+"18":"transparent",color:tab===key?moduleColor:t.textMuted}}>
+              {label}{count>0&&<span style={{fontFamily:"'DM Mono',monospace",fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:20,background:tab===key?moduleColor+"28":t.border,color:tab===key?moduleColor:t.textDim}}>{count}</span>}
             </button>
           ))}
         </div>
         <div style={{flexShrink:0,display:"flex",gap:5,marginBottom:8,flexWrap:"wrap"}}>
           {["ALL","PURSUE","WATCH","PASS"].map(s=>(
-            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"15":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textMuted}}>{s}</button>
+            <button key={s} onClick={()=>setStatusFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"60":t.border),background:statusFilter===s?(STATUS_COLORS[s]||moduleColor)+"18":"transparent",color:statusFilter===s?STATUS_COLORS[s]||moduleColor:t.textDim}}>{s}</button>
           ))}
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0}}>
@@ -2958,6 +2958,8 @@ const buildFunnel = (saved) => {
   };
 };
 
+const SOURCE_ICONS = {board:"🎯", hustle:"🔔", exec:"👤", venture:"🤝", deal:"📐"};
+
 const sourceLabel = (src) => {
   const map = {board:"Pilot Finder", venture:"Partners", hustle:"Pain Signals", deal:"ICP Scan", exec:"Decision Makers"};
   return map[src] || (src ? src.charAt(0).toUpperCase()+src.slice(1) : "Unknown");
@@ -3002,7 +3004,7 @@ ${productContext(profile)}
 ${FEE_ANCHORS}
 
 COMPANIES TO ANALYSE:
-${toAnalyse.map((s,i)=>`${i+1}. ${s.name} | Source: ${s.source} | Country: ${s.region||"?"} | Industry: ${s.sector||"?"} | Size: ${s.employeeCount||"unknown"} employees | Contract load: ${s.contractVolume||"unknown"} | Current estimate: ${s.estimatedFee||"not specified"}`).join("\n")}
+${toAnalyse.map((s,i)=>`${i+1}. ${s.name} | Found via: ${sourceLabel(s.source)} | Country: ${s.region||"?"} | Industry: ${s.sector||"?"} | Size: ${s.employeeCount||"unknown"} employees | Contract load: ${s.contractVolume||"unknown"} | Current estimate: ${s.estimatedFee||"not specified"}`).join("\n")}
 
 Return ONLY a JSON array with one object per company in the same order:
 [{"name":"exact name from above","annualUSD":12000,"daysPerYear":8,"usdPerDay":1500,"effortRating":"LOW","feeBasis":"85 staff in Sweden, moderate contract load — mid of the 75-150 band"}]
@@ -3055,11 +3057,11 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
     <div style={{display:"flex",flexDirection:"column",height:"100%",overflow:"hidden"}}>
       {/* Frozen header row */}
       <div style={{flexShrink:0,display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,flexWrap:"wrap",gap:6}}>
-        <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:t.textDim}}>{filtered.length}{sourceFilter!=="ALL"?" FROM "+sourceLabel(sourceFilter):""} {filtered.length===1?"COMPANY":"COMPANIES"}{sourceFilter==="ALL"?" IN YOUR PIPELINE":""}</div>
+        <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.11em",color:t.textDim}}>{filtered.length}{sourceFilter!=="ALL"?" FROM "+sourceLabel(sourceFilter):""} {filtered.length===1?"COMPANY":"COMPANIES"}{sourceFilter==="ALL"?" IN YOUR PIPELINE":""}</div>
         <div style={{display:"flex",gap:5,alignItems:"center"}}>
-          <button onClick={()=>{setView("kanban");storage.set("pipeline-view","kanban");}} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:15,fontWeight:700,background:view==="kanban"?t.accentDim:"transparent",border:"1px solid "+(view==="kanban"?t.accent+"50":t.border),color:view==="kanban"?t.accent:t.textMuted}}>Kanban</button>
-          <button onClick={()=>{setView("list");storage.set("pipeline-view","list");}} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:15,fontWeight:700,background:view==="list"?t.accentDim:"transparent",border:"1px solid "+(view==="list"?t.accent+"50":t.border),color:view==="list"?t.accent:t.textMuted}}>List</button>
-          <button onClick={()=>{setView("value");storage.set("pipeline-view","value");}} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:15,fontWeight:700,background:view==="value"?"#34d39920":"transparent",border:"1px solid "+(view==="value"?"#34d39960":t.border),color:view==="value"?"#34d399":t.textMuted}}>💰 Value</button>
+          <button onClick={()=>{setView("kanban");storage.set("pipeline-view","kanban");}} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:12,fontWeight:650,background:view==="kanban"?t.accentDim:"transparent",border:"1px solid "+(view==="kanban"?t.accent+"50":t.border),color:view==="kanban"?t.accent:t.textMuted}}>Kanban</button>
+          <button onClick={()=>{setView("list");storage.set("pipeline-view","list");}} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:12,fontWeight:650,background:view==="list"?t.accentDim:"transparent",border:"1px solid "+(view==="list"?t.accent+"50":t.border),color:view==="list"?t.accent:t.textMuted}}>List</button>
+          <button onClick={()=>{setView("value");storage.set("pipeline-view","value");}} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:12,fontWeight:650,background:view==="value"?"#34d39920":"transparent",border:"1px solid "+(view==="value"?"#34d39960":t.border),color:view==="value"?"#34d399":t.textMuted}}>💰 Value</button>
           <button onClick={runValueAnalysis} disabled={valueAnalysing||!apiKey||saved.length===0} style={{...btn0,padding:"5px 12px",borderRadius:6,fontSize:15,fontWeight:700,background:valueAnalysing?"#34d39920":t.goldDim,border:"1px solid "+(valueAnalysing?"#34d39960":t.gold+"40"),color:valueAnalysing?"#34d399":t.gold,display:"flex",alignItems:"center",gap:4}}>
             {valueAnalysing?<><Ic.Loader2 size={11} style={{animation:"spin 0.8s linear infinite"}}/> Estimating…</>:<><Ic.TrendingUp size={11}/> Estimate Value</>}
           </button>
@@ -3072,7 +3074,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
       {/* Frozen source filter */}
       <div style={{flexShrink:0,display:"flex",gap:4,flexWrap:"wrap",marginBottom:8}}>
         {["ALL","board","venture","hustle","exec","deal"].filter(s=>s==="ALL"||!hidden.includes(s)).map(s=>(
-          <button key={s} onClick={()=>setSourceFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(sourceFilter===s?(moduleColors[s]||t.accent)+"60":t.border),background:sourceFilter===s?(moduleColors[s]||t.accent)+"15":"transparent",color:sourceFilter===s?moduleColors[s]||t.accent:t.textMuted}}>{s==="ALL"?"All":sourceLabel(s)}</button>
+          <button key={s} onClick={()=>setSourceFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(sourceFilter===s?(moduleColors[s]||t.accent)+"60":t.border),background:sourceFilter===s?(moduleColors[s]||t.accent)+"18":"transparent",color:sourceFilter===s?moduleColors[s]||t.accent:t.textDim}}>{s==="ALL"?"All":sourceLabel(s)}</button>
         ))}
       </div>
 
@@ -3169,7 +3171,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
       {view==="list"&&saved.length>0&&<div>
         <div style={{display:"flex",gap:5,flexWrap:"wrap",marginBottom:10}}>
           {["ALL","PURSUE","WATCH","PASS","HOT","WARM","COLD","ACTIVE"].map(s=>(
-            <button key={s} onClick={()=>setListStatusFilter(s)} style={{...btn0,fontSize:15,fontWeight:700,padding:"4px 10px",borderRadius:4,border:"1px solid "+(listStatusFilter===s?t.accent+"60":t.border),background:listStatusFilter===s?t.accentDim:"transparent",color:listStatusFilter===s?t.accent:t.textMuted}}>{s}</button>
+            <button key={s} onClick={()=>setListStatusFilter(s)} style={{...btn0,fontSize:10,fontWeight:700,letterSpacing:"0.09em",padding:"4px 11px",borderRadius:20,border:"1px solid "+(listStatusFilter===s?t.accent+"60":t.border),background:listStatusFilter===s?t.accentDim:"transparent",color:listStatusFilter===s?t.accent:t.textDim}}>{s}</button>
           ))}
         </div>
         {listFiltered.length===0&&<div style={{padding:"32px",textAlign:"center",color:t.textDim,fontSize:15}}>No companies match this filter.</div>}
@@ -4419,6 +4421,12 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate}) => {
   const [search, setSearch] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(null);
 
+  // Older entries may have stored the internal key rather than the label.
+  const DOC_LABELS = {outreach_email:"Intro Email", board_application:"Pilot Proposal", capability:"One-Pager",
+    due_diligence:"Business Case", outreach_sequence:"Follow-Up Sequence", executive_bio:"Discovery Questions",
+    fee_negotiation:"Objection Handling", investment_thesis:"Partner Pitch"};
+  const docLabel = d => d.docTypeLabel || DOC_LABELS[d.type] || d.type || "";
+
   const filtered = (vault||[]).filter(d =>
     !search.trim() ||
     (d.title||"").toLowerCase().includes(search.toLowerCase()) ||
@@ -4497,7 +4505,7 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate}) => {
           <div key={doc.id} onClick={()=>setSelectedId(doc.id)} style={{background:t.card,border:"1px solid "+(selectedId===doc.id||(!selectedId&&doc===filtered[0])?vaultColor+"50":t.border),borderLeft:"3px solid "+(selectedId===doc.id||(!selectedId&&doc===filtered[0])?vaultColor:t.border),borderRadius:8,padding:"10px 12px",cursor:"pointer",transition:"all 0.15s"}}>
             <div style={{fontSize:13,fontWeight:700,color:t.text,marginBottom:3,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{doc.title}</div>
             <div style={{display:"flex",alignItems:"center",gap:5,flexWrap:"wrap"}}>
-              {doc.type&&<span style={{fontSize:11,fontWeight:600,padding:"1px 6px",borderRadius:3,background:vaultColor+"15",color:vaultColor}}>{doc.type}</span>}
+              {docLabel(doc)&&<span style={{fontSize:10,fontWeight:700,padding:"2px 7px",borderRadius:4,background:vaultColor+"15",color:vaultColor,whiteSpace:"nowrap"}}>{docLabel(doc)}</span>}
               {doc.sourceOpportunity&&<span style={{fontSize:11,color:t.textMuted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:110}}>{doc.sourceOpportunity}</span>}
             </div>
             <div style={{fontSize:11,color:t.textDim,marginTop:4}}>{new Date(doc.savedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}</div>
@@ -4515,7 +4523,7 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate}) => {
               <div style={{flex:1,minWidth:0}}>
                 <div style={{fontSize:16,fontWeight:700,color:t.text,marginBottom:2}}>{selected.title}</div>
                 <div style={{fontSize:12,color:t.textMuted}}>
-                  {selected.type&&<span style={{marginRight:8,padding:"1px 6px",borderRadius:3,background:vaultColor+"15",color:vaultColor,fontWeight:600}}>{selected.type}</span>}
+                  {docLabel(selected)&&<span style={{marginRight:8,padding:"2px 7px",borderRadius:4,background:vaultColor+"15",color:vaultColor,fontWeight:700}}>{docLabel(selected)}</span>}
                   {selected.sourceOpportunity&&<span>{selected.sourceOpportunity} · </span>}
                   {new Date(selected.savedAt).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})}
                 </div>
@@ -4738,12 +4746,12 @@ const ContactsModule = ({t, isMobile, contacts, setContacts, activityLog, saved,
           {/* Linked companies */}
           {linkedOpps.length>0&&(
             <div style={{background:t.card,border:"1px solid "+t.border,borderRadius:8,padding:"12px 14px"}}>
-              <div style={{fontSize:11,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:8}}>LINKED OPPORTUNITIES</div>
+              <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.11em",textTransform:"uppercase",color:t.textDim,marginBottom:8}}>Linked companies</div>
               <div style={{display:"flex",flexDirection:"column",gap:5}}>
                 {linkedOpps.map((opp,i)=>{
                   const mc={board:"#6ee7b7",venture:"#818cf8",hustle:"#fb923c",deal:"#f6c90e",exec:"#c084fc"}[opp.source]||t.accent;
                   return <div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"6px 8px",background:t.input,borderRadius:6,border:"1px solid "+t.border}}>
-                    <span style={{fontSize:11,fontWeight:700,padding:"1px 6px",borderRadius:3,background:mc+"20",color:mc}}>{opp.source?.toUpperCase()||"OPP"}</span>
+                    <span style={{fontSize:10,fontWeight:700,padding:"2px 7px",borderRadius:4,background:mc+"20",color:mc,whiteSpace:"nowrap"}}>{sourceLabel(opp.source)}</span>
                     <span style={{fontSize:13,color:t.text,flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{opp.name}</span>
                     <span style={{fontSize:11,color:t.textDim}}>{opp.status||""}</span>
                   </div>;
@@ -5270,8 +5278,8 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
             {saved.map((item,i)=>{
               const mc=moduleColors[item.source]||t.accent;
               const isActive=activeTarget&&activeTarget.name===item.name;
-              const sourceEmoji={board:"🏛",hustle:"💡",exec:"👔",venture:"🚀",deal:"🎯"}[item.source]||"📌";
-              const sourceTag={board:"Board",hustle:"Hustle",exec:"Exec",venture:"Venture",deal:"Deal"}[item.source]||item.source||"";
+              const sourceEmoji=SOURCE_ICONS[item.source]||"📌";
+              const sourceTag=sourceLabel(item.source);
               return <button key={i} onClick={()=>runAnalysis(item)} style={{...btn0,display:"flex",alignItems:"center",gap:8,padding:"8px 10px",background:isActive?t.indigoDim:t.card,border:"1px solid "+(isActive?t.indigo+"60":t.border),borderLeft:"3px solid "+mc,borderRadius:7,textAlign:"left",width:"100%",transition:"all 0.15s"}}>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:15,fontWeight:700,color:isActive?t.indigo:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}</div>
@@ -5665,7 +5673,7 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
     if(typeof Notification !== "undefined" && Notification.permission==="default") Notification.requestPermission();
   };
 
-  const SOURCE_LABELS = {board:"🎯 Pilot Finder",venture:"🤝 Partners",hustle:"🔔 Pain Signals",deal:"📐 ICP Scan",exec:"👤 Decision Makers"};
+  const SOURCE_LABELS = Object.fromEntries(Object.keys(SOURCE_ICONS).map(k=>[k, SOURCE_ICONS[k]+" "+sourceLabel(k)]));
   const SOURCE_COLORS = {board:"#6ee7b7",venture:"#818cf8",hustle:"#fb923c",deal:"#f6c90e"};
 
   const EventPill = ({ev,compact=false}) => {
@@ -5711,7 +5719,7 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
     );
   };
 
-  const SOURCE_EMOJIS = {board:"🏛",venture:"🚀",hustle:"💡",deal:"🎯"};
+  const SOURCE_EMOJIS = SOURCE_ICONS;
 
   // Default right panel: next 7 days of upcoming events
   const next7 = upcoming.filter(ev=>{
@@ -5728,8 +5736,8 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
       {/* Header */}
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:8}}>
         <div>
-          <h2 style={{fontSize:20,fontWeight:700,color:t.text,margin:0,letterSpacing:"-0.02em"}}>📆 Calendar</h2>
-          <div style={{fontSize:13,color:t.textMuted,marginTop:2}}>{events.filter(e=>!e.completed).length} upcoming · {events.filter(e=>e.completed).length} completed</div>
+          <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.11em",textTransform:"uppercase",color:t.textDim}}>Your next actions</div>
+          <div style={{fontSize:13,color:t.textMuted,marginTop:3}}>{events.filter(e=>!e.completed).length} upcoming · {events.filter(e=>e.completed).length} done</div>
         </div>
         <div style={{display:"flex",gap:6,alignItems:"center"}}>
           {typeof Notification !== "undefined" && Notification.permission==="default"&&<button onClick={requestNotifPerm} style={{background:"none",border:"1px solid #34d39940",borderRadius:7,padding:"5px 10px",color:"#34d399",fontSize:12,fontWeight:600,cursor:"pointer"}}>🔔 Reminders</button>}
@@ -6933,7 +6941,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
   };
 
   const moduleColors = {board:"#6ee7b7",venture:"#818cf8",hustle:"#fb923c",deal:"#f6c90e"};
-  const moduleIcons = {board:"🏛",venture:"🚀",hustle:"💡",deal:"🎯"};
+  const moduleIcons = SOURCE_ICONS;
 
   const starters = (() => {
     const hidden=hiddenModules||[];
@@ -7605,7 +7613,7 @@ Every company is scored out of 100 from four parts — Contract Pain (30%), Size
     const pipelineSection=liveSaved.length>0?"PIPELINE ("+liveSaved.length+" companies):\n"+
 liveSaved.map(s=>{
   try{const sc=scoreOpportunity(s,p);return "- "+s.name+" | Found via: "+(sourceLabel(s.source))+" | "+(s.region||"")+" | "+(s.sector||"")+(s.employeeCount?" | "+s.employeeCount+" staff":"")+" | Status: "+(s.status||"unreviewed")+" | Stage: "+(s.kanbanStage||"tracking")+" | Fit score: "+(sc.total||"?")+"/100"+(s.decisionMakerName||s.decisionMakerRole?" | Decision maker: "+[s.decisionMakerName,s.decisionMakerRole].filter(Boolean).join(" — "):"")+(s.contractVolume?" | Contract load: "+s.contractVolume:"")+" | Est. value: "+(s.estimatedFee||(s.annualUSD?"$"+s.annualUSD.toLocaleString()+"/yr":"n/a"))+(s.effortRating?" | Effort: "+s.effortRating:"")+(s.notes?" | Notes: "+s.notes:"");}
-  catch{return "- "+s.name+" | "+(s.source?.toUpperCase()||"?")+" | "+(s.region||"")+" | "+(s.sector||"")+" | Status: "+(s.status||"unreviewed")+(s.annualUSD?" | Annual USD: $"+s.annualUSD.toLocaleString():"")+(s.notes?" | Notes: "+s.notes:"");}
+  catch{return "- "+s.name+" | "+sourceLabel(s.source)+" | "+(s.region||"")+" | "+(s.sector||"")+" | Status: "+(s.status||"unreviewed")+(s.annualUSD?" | Annual USD: $"+s.annualUSD.toLocaleString():"")+(s.notes?" | Notes: "+s.notes:"");}
 }).join("\n")
 :"SAVED PIPELINE: Empty.";
 
