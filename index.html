@@ -2325,8 +2325,8 @@ PIPELINE SNAPSHOT:
 - Companies tracked: ${saved.length}
 - Actively pursuing: ${allPursuing.length} (${allPursuing.slice(0,5).map(s=>s.name).join(", ")||"none"})
 - Added this week: ${newCards.length}${newCards.length>0?" ("+newCards.slice(0,4).map(s=>s.name+" via "+s.source).join(", ")+")":""}
-- In conversation: ${(saved||[]).filter(s=>s.kanbanStage==="talking").length}
-- Pilot agreed: ${(saved||[]).filter(s=>s.kanbanStage==="decision").length}
+- In conversation: ${(saved||[]).filter(s=>stageOf(s)==="talking").length}
+- Pilot agreed: ${(saved||[]).filter(s=>stageOf(s)==="decision").length}
 - Pipeline value if everything converts: $${totalAnnual.toLocaleString()}/yr
 - Pilot goal: ${profile.pilotsSigned||0} signed of ${profile.targetPilots||0} target by ${profile.goalYear||""}
 
@@ -2392,10 +2392,10 @@ Specific, practical, no cheerleading. Max 110 words.`;
       return;
     }
 
-    const pipeline=saved.slice(0,8).map(s=>`${s.name} (${s.region||""}, ${s.sector||""}, stage: ${s.kanbanStage||"identified"}, status: ${s.status||"unsorted"})${s.notes?", notes: "+s.notes:""}`).join("; ");
+    const pipeline=saved.slice(0,8).map(s=>`${s.name} (${s.region||""}, ${s.sector||""}, stage: ${stageOf(s)}, ${daysInStage(s)}d in stage, status: ${s.status||"unsorted"})${s.notes?", notes: "+s.notes:""}`).join("; ");
     const topItems=topPursue.map(s=>s.name).join(", ")||"none yet";
     const goalInfo=`Goal: ${profile.pilotsSigned||0} of ${profile.targetPilots||0} ${profile.goalLabel||"pilots"} signed, target year ${profile.goalYear||""}.`;
-    const stageInfo=`In conversation: ${saved.filter(s=>s.kanbanStage==="talking").length}. Pilot agreed: ${saved.filter(s=>s.kanbanStage==="decision").length}.`;
+    const stageInfo=`In conversation: ${saved.filter(s=>stageOf(s)==="talking").length}. Pilot agreed: ${saved.filter(s=>stageOf(s)==="decision").length}.`;
     const prodCtx=`Selling: ${profile.productName||"HaTi"} — ${(profile.productSummary||"").slice(0,150)}`;
     const prompt=`You are a sharp sales director giving a founder their morning brief. Speak to them as "you" throughout. Never refer to them by name or in third person.
 
@@ -2473,8 +2473,8 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
       {/* Pipeline summary */}
       <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:8,marginBottom:16,position:"sticky",top:0,zIndex:3,background:t.bg,paddingTop:4,paddingBottom:4}}>
         {(() => {
-          const inConv=visibleSaved.filter(s=>s.kanbanStage==="talking").length;
-          const agreed=visibleSaved.filter(s=>s.kanbanStage==="decision").length;
+          const inConv=visibleSaved.filter(s=>stageOf(s)==="talking").length;
+          const agreed=visibleSaved.filter(s=>stageOf(s)==="decision").length;
           const needsChase=visibleSaved.filter(s=>{
             if(!s.savedAt) return false;
             const days=(Date.now()-new Date(s.savedAt).getTime())/(1000*60*60*24);
@@ -2550,7 +2550,7 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
           alerts.push({icon:"📦",color:t.amber,label:"PRODUCT PROFILE INCOMPLETE",msg:"The AI can only find companies that need HaTi if it knows what HaTi does. Fill in the Product Profile in Settings — every scan and document depends on it."});
 
         // Conversations in flight but nothing booked
-        const talking = saved.filter(s=>s.kanbanStage==="talking");
+        const talking = saved.filter(s=>stageOf(s)==="talking");
         const upcoming = (()=>{try{return (storage.get("oos-calendar-events")||[]).filter(e=>!e.completed&&new Date(e.datetime)>new Date());}catch{return [];}})();
         if(talking.length>0 && upcoming.length===0)
           alerts.push({icon:"📆",color:"#fb923c",label:"NO NEXT STEP BOOKED",msg:"You have "+talking.length+" "+(talking.length===1?"conversation":"conversations")+" in flight but nothing in the calendar. Deals stall when the next meeting isn't booked."});
@@ -2630,8 +2630,8 @@ const exportPipeline = (saved, profile) => {
 <div class="meta">${profile.name||""} · ${profile.title||""} · Generated ${now}</div>
 <div class="stats">
   <div class="stat"><div class="stat-num">${saved.length}</div><div class="stat-label">COMPANIES TRACKED</div></div>
-  <div class="stat"><div class="stat-num">${saved.filter(s=>s.kanbanStage==="talking").length}</div><div class="stat-label">IN CONVERSATION</div></div>
-  <div class="stat"><div class="stat-num">${saved.filter(s=>s.kanbanStage==="decision").length}</div><div class="stat-label">PILOT AGREED</div></div>
+  <div class="stat"><div class="stat-num">${saved.filter(s=>stageOf(s)==="talking").length}</div><div class="stat-label">IN CONVERSATION</div></div>
+  <div class="stat"><div class="stat-num">${saved.filter(s=>stageOf(s)==="decision").length}</div><div class="stat-label">PILOT AGREED</div></div>
   <div class="stat"><div class="stat-num">$${saved.reduce((a,s)=>a+(s.annualUSD||0),0).toLocaleString()}</div><div class="stat-label">PIPELINE VALUE / YR</div></div>
 </div>
 <table>
@@ -2657,6 +2657,161 @@ const KANBAN_STAGES = [
   {key:"talking",    label:"In Conversation", short:"Talking",     color:"#fb923c", icon:"💬"},
   {key:"decision",   label:"Pilot Agreed",    short:"Agreed",      color:"#6ee7b7", icon:"🤝"},
 ];
+
+// ─── STAGE HISTORY ───────────────────────────────────────────────────────────
+// The funnel needs to know when each company entered its current stage, so we
+// stamp a small history onto every card. Cards saved before this existed get
+// backfilled from savedAt — approximate, but it means the funnel works from day
+// one instead of staying blank for a fortnight.
+
+const STAGE_KEYS = KANBAN_STAGES.map(s=>s.key);
+
+// One canonical answer to "what stage is this company in?".
+const stageOf = (item) => {
+  if(!item) return "tracking";
+  const ks = (item.kanbanStage||"").toLowerCase();
+  if(STAGE_KEYS.includes(ks)) return ks;
+  const st = (item.status||"").toUpperCase();
+  if(st==="PURSUE"||st==="BUILD"||st==="HOT") return "researching";
+  if(st==="WATCH"||st==="WARM") return "tracking";
+  if(st==="ACTIVE") return "talking";
+  return "tracking";
+};
+
+// Returns the card with its history seeded if it has none yet. A card saved
+// today seeds accurately; anything older is a genuine estimate and says so.
+const withStageHistory = (item) => {
+  if(item && Array.isArray(item.stageHistory) && item.stageHistory.length) return item;
+  const at = item?.savedAt || item?.scannedAt || new Date().toISOString();
+  const backfilled = (new Date() - new Date(at)) > 2*24*60*60*1000;
+  return {...item, stageHistory:[{stage:stageOf(item), at}], stageEnteredAt:at, historyEstimated:backfilled};
+};
+
+// Records a stage change. No-op if the stage hasn't actually changed, so
+// dragging a card back to where it already was doesn't reset its clock.
+const withStageChange = (item, nextStage) => {
+  const base = withStageHistory(item);
+  if(stageOf(base) === nextStage) return base;
+  const at = new Date().toISOString();
+  return {
+    ...base,
+    kanbanStage: nextStage,
+    stageEnteredAt: at,
+    stageHistory: [...(base.stageHistory||[]), {stage:nextStage, at}],
+  };
+};
+
+const DAY_MS = 24*60*60*1000;
+const daysBetween = (a,b) => Math.max(0, Math.round((new Date(b) - new Date(a)) / DAY_MS));
+const daysInStage = (item) => {
+  const h = withStageHistory(item);
+  return daysBetween(h.stageEnteredAt || h.savedAt || new Date().toISOString(), new Date().toISOString());
+};
+
+// Everything the funnel needs, computed in one pass.
+const buildFunnel = (saved) => {
+  const cards = (saved||[]).map(withStageHistory);
+  const idx = k => STAGE_KEYS.indexOf(k);
+
+  // A company "reached" a stage if it sits there now, or ever passed through it.
+  const reached = {};
+  const dwellSamples = {};   // completed stays only — how long they actually took
+  const openDays = {};       // how long current occupants have been waiting
+  STAGE_KEYS.forEach(k => { reached[k]=0; dwellSamples[k]=[]; openDays[k]=[]; });
+
+  cards.forEach(c => {
+    const hist = c.stageHistory||[];
+    const now = stageOf(c);
+    const nowIdx = idx(now);
+
+    // Count every stage at or before the current one as reached, so a card that
+    // was dragged straight to "Talking" still counts through the earlier stages.
+    STAGE_KEYS.forEach((k,i) => { if(i <= nowIdx) reached[k]++; });
+
+    // Completed stays: each history entry that was followed by another.
+    for(let i=0;i<hist.length-1;i++){
+      const from = hist[i], to = hist[i+1];
+      if(idx(to.stage) > idx(from.stage) && STAGE_KEYS.includes(from.stage)){
+        dwellSamples[from.stage].push(daysBetween(from.at, to.at));
+      }
+    }
+    if(STAGE_KEYS.includes(now)) openDays[now].push(daysInStage(c));
+  });
+
+  const avg = arr => arr.length ? Math.round(arr.reduce((a,b)=>a+b,0)/arr.length) : 0;
+
+  const stages = KANBAN_STAGES.map((st,i) => {
+    const here = cards.filter(c=>stageOf(c)===st.key);
+    // Prefer real completed stays; fall back to how long current occupants have
+    // been sitting there, which is the only signal available early on.
+    const samples = dwellSamples[st.key].length ? dwellSamples[st.key] : openDays[st.key];
+    const prev = i>0 ? reached[STAGE_KEYS[i-1]] : null;
+    const dropPct = (prev && prev>0) ? Math.round((1 - reached[st.key]/prev) * 100) : null;
+    return {
+      ...st,
+      here: here.length,
+      reached: reached[st.key],
+      avgDays: avg(samples),
+      estimated: dwellSamples[st.key].length === 0,
+      dropPct,
+    };
+  });
+
+  const entered = reached[STAGE_KEYS[0]] || 0;
+  const agreed  = reached[STAGE_KEYS[STAGE_KEYS.length-1]] || 0;
+
+  // Below this, percentages are noise. One company that hasn't reached
+  // "Contacted" yet is not a 100% drop-off — it just hasn't got there.
+  const MIN_FOR_RATES = 5;
+  const hasEnough = entered >= MIN_FOR_RATES;
+  if(!hasEnough) stages.forEach(st => { st.dropPct = null; });
+
+  // Where are we losing the most people, in absolute terms?
+  let leak = null;
+  if(hasEnough){
+    for(let i=1;i<stages.length;i++){
+      const lost = stages[i-1].reached - stages[i].reached;
+      if(lost > 0 && (!leak || lost > leak.lost)){
+        leak = {lost, from:stages[i-1], to:stages[i], pct:stages[i].dropPct};
+      }
+    }
+  }
+
+  // Slowest stage among those with a real sample size.
+  const slowest = [...stages].filter(s=>s.avgDays>0).sort((a,b)=>b.avgDays-a.avgDays)[0] || null;
+
+  // First touch → pilot agreed, for the ones that got there.
+  const won = cards.filter(c=>stageOf(c)===STAGE_KEYS[STAGE_KEYS.length-1]);
+  const cycleSamples = won.map(c=>{
+    const h=c.stageHistory||[];
+    return h.length>1 ? daysBetween(h[0].at, h[h.length-1].at) : daysInStage(c);
+  });
+
+  // "Stuck" = sitting longer than this stage usually takes, and at least a
+  // fortnight. The absolute floor matters: when the only timings available come
+  // from the cards currently waiting, those slow cards drag the average up and
+  // a purely relative test would never fire.
+  const STUCK_FLOOR_DAYS = 14;
+  const stuck = cards
+    .filter(c => stageOf(c) !== STAGE_KEYS[STAGE_KEYS.length-1])
+    .map(c => {
+      const st = stages.find(x=>x.key===stageOf(c));
+      const days = daysInStage(c);
+      const bar = Math.max(STUCK_FLOOR_DAYS, st?.avgDays||0);
+      return {card:c, days, stage:st, bar, over: days >= bar};
+    })
+    .filter(x => x.over)
+    .sort((a,b)=>b.days-a.days);
+
+  return {
+    stages, entered, agreed, stuck,
+    hasEnough, minForRates: MIN_FOR_RATES,
+    conversion: hasEnough && entered>0 ? Math.round((agreed/entered)*100) : null,
+    cycleDays: avg(cycleSamples),
+    leak, slowest,
+    anyEstimated: cards.some(c=>c.historyEstimated),
+  };
+};
 
 const sourceLabel = (src) => {
   const map = {board:"Pilot Finder", venture:"Partners", hustle:"Pain Signals", deal:"ICP Scan", exec:"Decision Makers"};
@@ -2728,17 +2883,10 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
     finally { setValueAnalysing(false); }
   };
 
-  // Assign kanban stage based on status if not set
-  const getStage=(item)=>{
-    if(item.kanbanStage) return item.kanbanStage;
-    if(item.status==="PURSUE"||item.status==="BUILD"||item.status==="HOT") return "researching";
-    if(item.status==="WATCH"||item.status==="WARM") return "tracking";
-    if(item.status==="ACTIVE") return "talking";
-    return "tracking";
-  };
+  const getStage = stageOf;
 
   const moveToStage=(itemId,stage)=>{
-    setSaved(p=>p.map(s=>s.id===itemId?{...s,kanbanStage:stage}:s));
+    setSaved(p=>p.map(s=>s.id===itemId?withStageChange(s,stage):s));
   };
 
   const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
@@ -2754,8 +2902,8 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
   const handleDragEnd=()=>{ setDragItem(null); setDragOver(null); };
 
   // How many companies have reached the "Pilot Agreed" column
-  const pilotsInPipeline = saved.filter(s=>s.kanbanStage==="decision").length;
-  const inConversation = saved.filter(s=>s.kanbanStage==="talking").length;
+  const pilotsInPipeline = saved.filter(s=>stageOf(s)==="decision").length;
+  const inConversation = saved.filter(s=>stageOf(s)==="talking").length;
   const totalPipelineValue = saved.reduce((acc,s)=>acc+(s.annualUSD||0),0);
 
   return (
@@ -3848,277 +3996,273 @@ ${htmlLines}
 };
 
 // ─── MODULE: CONTROL TOWER ────────────────────────────────────────────────────
-const ControlTowerModule = ({t, isMobile, saved:savedAll, activityLog, contacts, calendarEvents, setActiveModule, hiddenModules}) => {
-  const hidden=hiddenModules||[];
-  const saved=React.useMemo(()=>(savedAll||[]).filter(s=>!hidden.includes(s.source)),[savedAll,hidden]);
-  const TC = {board:"#6ee7b7", exec:"#c084fc", hustle:"#fb923c", venture:"#818cf8", deal:"#f6c90e"};
-  const [selectedOpp, setSelectedOpp] = useState(null);
+const ControlTowerModule = ({t, isMobile, saved:savedAll, activityLog, contacts, calendarEvents, setActiveModule, hiddenModules, profile, onOpenChat, onOpenDocs}) => {
+  const hidden = hiddenModules||[];
+  const saved = React.useMemo(()=>(savedAll||[]).filter(s=>!hidden.includes(s.source)),[savedAll,hidden]);
+  const f = React.useMemo(()=>buildFunnel(saved),[saved]);
 
   const now = new Date();
   const DAY = 24*60*60*1000;
+  const srcColor = {board:"#6ee7b7", exec:"#c084fc", hustle:"#fb923c", venture:"#818cf8", deal:"#f6c90e"};
 
-  // Derived KPIs — all computed live from real data
-  const activeOpps = saved.filter(s => {
-    const entries = (activityLog||[]).filter(e => e.pipelineCardId === (s.id||s.name));
-    if (!entries.length) return false;
-    const latest = new Date(Math.max(...entries.map(e => new Date(e.loggedAt))));
-    return (now - latest) < 14 * DAY;
-  });
+  const upcoming = (calendarEvents||[])
+    .filter(e=>!e.completed && new Date(e.datetime) >= now)
+    .sort((a,b)=>new Date(a.datetime)-new Date(b.datetime))
+    .slice(0,4);
+  const overdue = (calendarEvents||[])
+    .filter(e=>!e.completed && new Date(e.datetime) < now)
+    .sort((a,b)=>new Date(a.datetime)-new Date(b.datetime));
 
-  const dormantOpps = saved.filter(s => {
-    const entries = (activityLog||[]).filter(e => e.pipelineCardId === (s.id||s.name));
-    if (!entries.length) return true;
-    const latest = new Date(Math.max(...entries.map(e => new Date(e.loggedAt))));
-    return (now - latest) >= 14 * DAY;
-  });
+  // How many more companies you'd need at the top of the funnel to hit the target
+  const targetPilots = profile?.targetPilots||0;
+  const signed = profile?.pilotsSigned||0;
+  const stillNeeded = Math.max(0, targetPilots - signed);
+  const topOfFunnelNeeded = (f.conversion && f.conversion>0 && stillNeeded>0)
+    ? Math.ceil(stillNeeded / (f.conversion/100))
+    : null;
 
-  const upcomingEvents = (calendarEvents||[])
-    .filter(e => !e.completed && new Date(e.datetime) >= now)
-    .sort((a,b) => new Date(a.datetime) - new Date(b.datetime))
-    .slice(0, 10);
-
-  const overdueEvents = (calendarEvents||[])
-    .filter(e => !e.completed && new Date(e.datetime) < now)
-    .sort((a,b) => new Date(b.datetime) - new Date(a.datetime))
-    .slice(0, 5);
-
-  const actionsThisWeek = (calendarEvents||[]).filter(e => {
-    const d = new Date(e.datetime);
-    return d >= now && d <= new Date(now.getTime() + 7*DAY);
-  });
-
-  const hotCount = saved.filter(s => s.status === "HOT" || s.status === "PURSUE" || s.status === "BUILD").length;
-
-  // Pipeline stages derived from kanbanStage or status
-  const getStage = (s) => {
-    const ks = (s.kanbanStage||"").toLowerCase();
-    const st = (s.status||"").toLowerCase();
-    if (ks === "decision" || st === "decision") return "decision";
-    if (ks === "talking" || ks === "in conversation" || st === "active") return "talking";
-    if (ks === "outreach" || ks === "outreach sent") return "outreach";
-    if (ks === "researching" || ks === "research" || st === "researching") return "research";
-    return "saved";
-  };
-
-  const STAGES = [
-    {key:"saved", label:"Saved", sub:"identified"},
-    {key:"research", label:"Researching", sub:"NI / docs"},
-    {key:"outreach", label:"Outreach", sub:"in contact"},
-    {key:"talking", label:"Talking", sub:"active conv."},
-    {key:"decision", label:"Decision", sub:"close stage"},
-  ];
-
-  // Sectors summary
-  const sectors = {};
-  saved.forEach(s => { sectors[s.sector||"Other"] = (sectors[s.sector||"Other"]||0)+1; });
-  const topSectors = Object.entries(sectors).sort((a,b)=>b[1]-a[1]).slice(0,4);
-
-  // Activity this week
-  const weekAgo = new Date(now.getTime() - 7*DAY);
-  const recentActivity = (activityLog||[]).filter(e => new Date(e.loggedAt) >= weekAgo);
-  const actByType = {};
-  recentActivity.forEach(e => { actByType[e.actionType] = (actByType[e.actionType]||0)+1; });
-
-  const typeColor = {board:"#6ee7b7",exec:"#c084fc",hustle:"#fb923c",venture:"#818cf8",deal:"#f6c90e"};
-  const getOppColor = (s) => {
-    const hasRecent = activeOpps.some(a => a.id === s.id || a.name === s.name);
-    return hasRecent ? (typeColor[s.source]||"#818cf8") : "#9ca3af";
-  };
-
-  const calColor = {call:"#0891b2","follow-up":"#7c3aed",meeting:"#ea580c",deadline:"#dc2626",research:"#16a34a",outreach:"#4f46e5",custom:"#a78bfa"};
+  const maxReached = Math.max(1, ...f.stages.map(s=>s.reached));
+  const BAR_MAX = isMobile ? 70 : 96;
 
   const s = {
-    card: {background:t.card, border:"1px solid "+t.border, borderRadius:10, padding:"12px 14px"},
-    label: {fontSize:10, fontWeight:700, letterSpacing:"0.07em", color:t.textDim, marginBottom:8},
-    spokeItem: {fontSize:11, color:t.textMuted, padding:"3px 0", borderBottom:"1px solid "+t.border+"60", display:"flex", justifyContent:"space-between", alignItems:"center"},
+    card:  {background:t.card, border:"1px solid "+t.border, borderRadius:10, padding:"13px 15px"},
+    label: {fontSize:10, fontWeight:700, letterSpacing:"0.11em", color:t.textDim, marginBottom:9, textTransform:"uppercase"},
+    num:   {fontFamily:"'DM Mono',monospace", fontVariantNumeric:"tabular-nums", fontWeight:700},
+    meta:  {fontSize:11, color:t.textDim},
+    co:    {fontSize:13, fontWeight:700, color:t.text},
+    btn:   {...btn0, fontSize:11, fontWeight:600, padding:"4px 10px", borderRadius:6, border:"1px solid "+t.border, color:t.textMuted, background:"transparent", whiteSpace:"nowrap"},
+    btnPri:{...btn0, fontSize:11, fontWeight:700, padding:"4px 10px", borderRadius:6, border:"1px solid "+t.accent+"55", color:t.accent, background:t.accentDim, whiteSpace:"nowrap"},
   };
 
-  return (
-    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+  // ── Empty state ──
+  if(saved.length===0) return (
+    <div style={{textAlign:"center",padding:"72px 24px",color:t.textDim}}>
+      <div style={{fontSize:44,marginBottom:14}}>🗼</div>
+      <div style={{fontSize:17,fontWeight:700,color:t.text,marginBottom:8}}>Nothing to track yet</div>
+      <div style={{fontSize:14,color:t.textMuted,maxWidth:400,margin:"0 auto",lineHeight:1.65}}>
+        Once you've saved a few companies, this screen shows how they move from first contact to a signed pilot —
+        and exactly where they get stuck.
+      </div>
+      <button onClick={()=>setActiveModule&&setActiveModule("board")} style={{...btn0,marginTop:18,padding:"10px 20px",borderRadius:8,fontSize:14,fontWeight:700,color:"#07090f",background:"linear-gradient(135deg,"+t.accent+","+t.indigo+")",border:"none"}}>
+        Find your first companies
+      </button>
+    </div>
+  );
 
-      {/* Top stat pills */}
-      <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
-        <span style={{fontSize:13,color:t.textMuted}}>{saved.length} {saved.length===1?"company":"companies"}</span>
-        <span style={{color:t.textDim}}>·</span>
-        {Object.entries({board:"#6ee7b7",exec:"#c084fc",hustle:"#fb923c",venture:"#818cf8",deal:"#f6c90e"}).filter(([src])=>!hidden.includes(src)).map(([src,col])=>{
-          const cnt = saved.filter(s=>s.source===src).length;
-          if(!cnt) return null;
-          return <span key={src} style={{fontSize:11,fontWeight:700,padding:"2px 9px",borderRadius:20,border:"1px solid "+col+"40",color:col,background:col+"12"}}>{cnt} via {sourceLabel(src)}</span>;
-        })}
-        {dormantOpps.length>0&&<span style={{fontSize:11,fontWeight:700,padding:"2px 9px",borderRadius:20,border:"1px solid #ef444440",color:"#ef4444",background:"#ef444412"}}>{dormantOpps.length} gone quiet</span>}
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:11}}>
+
+      {/* ── THE FUNNEL ── */}
+      <div style={{...s.card,padding:isMobile?"14px 13px 12px":"16px 18px 14px"}}>
+        <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginBottom:isMobile?16:22}}>
+          <div>
+            <div style={{...s.label,marginBottom:3}}>Pipeline flow</div>
+            <div style={{fontSize:12,color:t.textMuted}}>
+              How your {f.entered} {f.entered===1?"company moves":"companies move"} from first contact to a signed pilot
+            </div>
+          </div>
+          <div style={{fontSize:12,color:t.textMuted,textAlign:isMobile?"left":"right"}}>
+            <span style={{...s.num,color:t.text,fontSize:14}}>{f.entered}</span> in ·{" "}
+            <span style={{...s.num,color:t.accent,fontSize:14}}>{f.agreed}</span> reached pilot
+          </div>
+        </div>
+
+        {/* Bars */}
+        <div style={{display:"flex",alignItems:"flex-end",gap:isMobile?2:0,overflowX:"auto"}}>
+          {f.stages.map((st,i)=>{
+            const h = Math.max(6, Math.round((st.reached/maxReached)*BAR_MAX));
+            return (
+              <div key={st.key} style={{flex:1,minWidth:isMobile?64:0,padding:isMobile?"0 2px":"0 3px",position:"relative",display:"flex",flexDirection:"column",gap:6}}>
+                {st.dropPct!==null && st.dropPct>0 && (
+                  <span title={"You lose "+(f.stages[i-1].reached-st.reached)+" companies between "+f.stages[i-1].label+" and "+st.label}
+                        style={{position:"absolute",top:-17,left:isMobile?-2:-14,zIndex:2,...s.num,fontSize:10,color:t.coral,background:t.card,padding:"1px 4px",borderRadius:4,whiteSpace:"nowrap"}}>
+                    −{st.dropPct}%
+                  </span>
+                )}
+                <div style={{...s.num,fontSize:isMobile?16:20,color:st.color,lineHeight:1}}>{st.reached}</div>
+                <div title={st.here+" here now, "+st.reached+" reached this stage"}
+                     style={{height:h,width:"100%",borderRadius:"5px 5px 0 0",background:st.color+(st.reached?"88":"33"),transition:"height 0.4s"}}/>
+                <div style={{fontSize:isMobile?10:11,fontWeight:650,color:t.text,lineHeight:1.3}}>{st.icon} {st.label}</div>
+                <div style={{...s.num,fontSize:10,fontWeight:500,color:st.avgDays>0&&f.slowest&&st.key===f.slowest.key?t.coral:t.textDim}}>
+                  {st.avgDays>0 ? "avg "+st.avgDays+"d here" : "—"}
+                  {st.avgDays>0 && f.slowest && st.key===f.slowest.key ? " ⚠" : ""}
+                </div>
+                <div style={{...s.meta,fontSize:10}}>{st.here} here now</div>
+              </div>
+            );
+          })}
+        </div>
+        <div style={{height:1,background:t.border,marginTop:10}}/>
+
+        {/* Read-out under the funnel */}
+        <div style={{display:"flex",alignItems:"center",gap:12,marginTop:11,flexWrap:"wrap"}}>
+          {!f.hasEnough ? (
+            <span style={{fontSize:12,color:t.textMuted,lineHeight:1.55}}>
+              Drop-off and conversion figures appear once <strong style={{color:t.text}}>{f.minForRates}</strong> companies have entered the funnel — below that the percentages swing wildly and mislead more than they help.
+              {f.slowest && f.slowest.avgDays>0 ? <> So far, companies spend longest in <strong style={{color:t.text}}>{f.slowest.label}</strong> ({f.slowest.avgDays} days).</> : null}
+            </span>
+          ) : f.leak ? <>
+            <span style={{fontSize:10,fontWeight:700,letterSpacing:"0.04em",padding:"3px 9px",borderRadius:20,background:t.coral+"20",color:t.coral,whiteSpace:"nowrap"}}>
+              Biggest drop-off · {f.leak.from.label} → {f.leak.to.label}
+            </span>
+            <span style={{fontSize:12,color:t.textMuted,lineHeight:1.55}}>
+              You lose <strong style={{color:t.text}}>{f.leak.lost}</strong> of {f.leak.from.reached} here
+              {f.slowest && f.slowest.avgDays>0 ? <> · companies sit in <strong style={{color:t.text}}>{f.slowest.label}</strong> for {f.slowest.avgDays} days on average</> : null}
+            </span>
+          </> : (
+            <span style={{fontSize:12,color:t.textMuted}}>Nothing has dropped off yet — every company you've saved is still moving forward.</span>
+          )}
+        </div>
+
+        {f.anyEstimated && (
+          <div style={{marginTop:9,fontSize:11,color:t.textDim,fontStyle:"italic",lineHeight:1.5}}>
+            Timings for companies saved before stage tracking began are estimated from the date you saved them. They become exact as you move cards.
+          </div>
+        )}
       </div>
 
-      {/* Selected opp detail */}
-      {selectedOpp&&(()=>{
-        const color = typeColor[selectedOpp.source]||"#818cf8";
-        const oppActivity = (activityLog||[]).filter(e=>e.pipelineCardId===(selectedOpp.id||selectedOpp.name)).sort((a,b)=>new Date(b.loggedAt)-new Date(a.loggedAt));
-        const lastAct = oppActivity[0];
-        return (
-          <div style={{...s.card, border:"1px solid "+color+"40", background:t.card}}>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-              <div style={{display:"flex",alignItems:"center",gap:8}}>
-                <span style={{fontSize:14,fontWeight:700,color:t.text}}>{selectedOpp.name}</span>
-                <span style={{fontSize:10,padding:"2px 7px",borderRadius:3,background:color+"18",color}}>{(selectedOpp.source||"opp").toUpperCase()}</span>
-                <span style={{fontSize:10,padding:"2px 7px",borderRadius:3,background:activeOpps.some(a=>a.id===selectedOpp.id||a.name===selectedOpp.name)?"#16a34a18":"#9ca3af18",color:activeOpps.some(a=>a.id===selectedOpp.id||a.name===selectedOpp.name)?"#16a34a":"#9ca3af"}}>
-                  {activeOpps.some(a=>a.id===selectedOpp.id||a.name===selectedOpp.name)?"Active":"Gone quiet"}
+      {/* ── STUCK + NUMBERS ── */}
+      <div style={{display:"flex",flexDirection:isMobile?"column":"row",gap:11,alignItems:"flex-start"}}>
+
+        {/* Stuck too long */}
+        <div style={{...s.card,flex:1.55,minWidth:0}}>
+          <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:10,marginBottom:9}}>
+            <span style={{...s.label,margin:0}}>Stuck too long</span>
+            <span style={s.meta}>{f.stuck.length ? "waiting longer than usual · act on these first" : "checked against each stage's usual time"}</span>
+          </div>
+
+          {f.stuck.length===0 ? (
+            <div style={{padding:"26px 4px",textAlign:"center",fontSize:13,color:t.textMuted,lineHeight:1.65}}>
+              <div style={{fontSize:26,marginBottom:8}}>✓</div>
+              Nothing is stuck.<br/>
+              <span style={{fontSize:12,color:t.textDim}}>Every company has moved within the usual time for its stage.</span>
+            </div>
+          ) : f.stuck.slice(0,6).map(({card,days,stage,bar})=>{
+            const urgent = days >= bar*2;
+            const col = urgent ? t.coral : t.amber;
+            return (
+              <div key={card.id||card.name} style={{display:"flex",alignItems:"center",gap:11,padding:"9px 0",borderBottom:"1px solid "+t.border+"60"}}>
+                <span style={{...s.num,fontSize:11,minWidth:40,textAlign:"center",padding:"3px 0",borderRadius:20,background:col+"20",color:col,flexShrink:0}}>{days}d</span>
+                <span style={{flex:1,minWidth:0}}>
+                  <span style={{...s.co,display:"block",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{card.name}</span>
+                  <span style={s.meta}>
+                    {stage?.label||"—"}{card.region?" · "+card.region:""}
+                    {profile ? " · fit "+scoreOpportunity(card,profile).total+"/100" : ""}
+                    {stage?.avgDays>0 ? " · usual "+stage.avgDays+"d" : ""}
+                  </span>
+                </span>
+                <span style={{display:"flex",gap:5,flexShrink:0}}>
+                  {onOpenDocs && <button onClick={()=>onOpenDocs(card)} style={s.btnPri}>Nudge</button>}
+                  <button onClick={()=>setActiveModule&&setActiveModule("pipeline")} style={s.btn}>Open</button>
                 </span>
               </div>
-              <button onClick={()=>setSelectedOpp(null)} style={{...btn0,background:"none",color:t.textDim,fontSize:16,padding:0}}>×</button>
+            );
+          })}
+
+          {f.stuck.length>6 && (
+            <div style={{...s.meta,paddingTop:9}}>+{f.stuck.length-6} more waiting — see the Pipeline</div>
+          )}
+        </div>
+
+        {/* Numbers rail */}
+        <div style={{...s.card,flex:1,minWidth:0,display:"flex",flexDirection:"column",gap:16}}>
+
+          <div>
+            <div style={s.label}>Conversion</div>
+            <div style={{display:"flex",alignItems:"baseline",gap:8}}>
+              {f.conversion===null
+                ? <><span style={{...s.num,fontSize:28,color:t.textDim}}>—</span><span style={s.meta}>needs {f.minForRates} companies in the funnel</span></>
+                : <><span style={{...s.num,fontSize:28,color:t.text}}>{f.conversion}<span style={{fontSize:15,color:t.textDim}}>%</span></span><span style={s.meta}>{f.agreed} of {f.entered} reach pilot</span></>}
             </div>
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:10}}>
-              {[
-                {label:"Region",val:selectedOpp.region||"—"},
-                {label:"Sector",val:selectedOpp.sector||"—"},
-                {label:"Status",val:selectedOpp.status||"—"},
-                {label:"Activity entries",val:oppActivity.length},
-                {label:"Last logged",val:lastAct?new Date(lastAct.loggedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"}):"Never"},
-                {label:"Notes",val:selectedOpp.notes?"Yes":"None"},
-              ].map((stat,i)=>(
-                <div key={i} style={{background:t.input,borderRadius:6,padding:"6px 9px"}}>
-                  <div style={{fontSize:10,color:t.textDim,marginBottom:1}}>{stat.label}</div>
-                  <div style={{fontSize:12,fontWeight:600,color:t.text}}>{stat.val}</div>
+          </div>
+
+          <div>
+            <div style={s.label}>Time to pilot</div>
+            <div style={{display:"flex",alignItems:"baseline",gap:8}}>
+              <span style={{...s.num,fontSize:20,color:t.text}}>{f.cycleDays>0 ? f.cycleDays+"d" : "—"}</span>
+              <span style={s.meta}>{f.cycleDays>0 ? "first contact → agreed" : "no pilots agreed yet"}</span>
+            </div>
+          </div>
+
+          {targetPilots>0 && (()=>{
+            const pct = Math.min(100, Math.round((signed/targetPilots)*100));
+            return (
+              <div>
+                <div style={s.label}>{(profile.goalLabel||"Pilot target")} · {profile.goalYear||""}</div>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:5}}>
+                  <span style={{...s.num,fontSize:15,color:t.accent}}>{signed} / {targetPilots}</span>
+                  <span style={{...s.num,...s.meta}}>{pct}%</span>
+                </div>
+                <div style={{height:5,borderRadius:3,background:t.border,overflow:"hidden"}}>
+                  <div style={{width:pct+"%",height:"100%",borderRadius:3,background:"linear-gradient(90deg,"+t.accent+","+t.indigo+")",transition:"width 0.5s"}}/>
+                </div>
+                <div style={{...s.meta,marginTop:7,lineHeight:1.55}}>
+                  {topOfFunnelNeeded !== null
+                    ? <>At {f.conversion}% conversion you'd need roughly <strong style={{color:t.text}}>{topOfFunnelNeeded}</strong> companies at the top of the funnel to reach {targetPilots}.</>
+                    : stillNeeded===0
+                      ? <>Target reached. Time to raise it.</>
+                      : !f.hasEnough
+                        ? <>Once {f.minForRates} companies have entered the funnel, this will estimate how many you need at the top to reach {targetPilots}.</>
+                        : <>No pilots agreed yet, so there's no conversion rate to project from.</>}
+                </div>
+              </div>
+            );
+          })()}
+
+          {(overdue.length>0 || upcoming.length>0) && (
+            <div style={{borderTop:"1px solid "+t.border,paddingTop:13}}>
+              <div style={s.label}>Next actions</div>
+              {overdue.slice(0,2).map(e=>(
+                <div key={e.id} style={{display:"flex",gap:8,alignItems:"baseline",padding:"3px 0"}}>
+                  <span style={{...s.num,fontSize:10,color:t.coral,flexShrink:0}}>{Math.round((now-new Date(e.datetime))/DAY)}d late</span>
+                  <span style={{fontSize:11,color:t.textMuted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{e.actionType} · {e.cardName}</span>
                 </div>
               ))}
+              {upcoming.slice(0,3).map(e=>(
+                <div key={e.id} style={{display:"flex",gap:8,alignItems:"baseline",padding:"3px 0"}}>
+                  <span style={{...s.num,fontSize:10,color:t.textDim,flexShrink:0,minWidth:34}}>{new Date(e.datetime).toLocaleDateString("en-GB",{weekday:"short"})}</span>
+                  <span style={{fontSize:11,color:t.textMuted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{e.actionType} · {e.cardName}</span>
+                </div>
+              ))}
+              <button onClick={()=>setActiveModule&&setActiveModule("calendar")} style={{...s.btn,marginTop:8,width:"100%",textAlign:"center"}}>Open calendar</button>
             </div>
-            <div style={{display:"flex",gap:6}}>
-              <button onClick={()=>setSelectedOpp(null)} style={{...btn0,fontSize:11,padding:"4px 10px",borderRadius:5,border:"1px solid "+t.border,color:t.textMuted,background:"transparent"}}>Close</button>
-            </div>
-          </div>
-        );
-      })()}
+          )}
 
-      {/* Hub + spokes */}
-      <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 180px 1fr",gap:12,alignItems:"start"}}>
-
-        {/* Left spokes */}
-        <div style={{display:"flex",flexDirection:"column",gap:10}}>
-          <div style={s.card}>
-            <div style={{...s.label,color:"#c084fc"}}>PIPELINE HEALTH</div>
-            {[
-              {label:"Worth pursuing",val:hotCount,col:"#dc2626"},
-              {label:"Contacted or talking",val:saved.filter(s=>["outreach","talking","decision"].includes(getStage(s))).length,col:"#16a34a"},
-              {label:"Touched in last 14 days",val:activeOpps.length,col:"#16a34a"},
-              {label:"Gone quiet (14+ days)",val:dormantOpps.length,col:"#9ca3af"},
-            ].map((item,i)=>(
-              <div key={i} style={s.spokeItem}>
-                <span>{item.label}</span>
-                <span style={{fontWeight:600,color:item.col}}>{item.val}</span>
-              </div>
-            ))}
-          </div>
-          <div style={s.card}>
-            <div style={{...s.label,color:"#16a34a"}}>ACTIVITY THIS WEEK</div>
-            {recentActivity.length===0
-              ? <div style={{fontSize:12,color:t.textDim,fontStyle:"italic"}}>No activity logged this week</div>
-              : [
-                  {label:"Total logged",val:recentActivity.length,col:"#16a34a"},
-                  ...Object.entries(actByType).map(([type,cnt])=>({label:type.charAt(0).toUpperCase()+type.slice(1),val:cnt,col:calColor[type]||"#818cf8"}))
-                ].map((item,i)=>(
-                  <div key={i} style={s.spokeItem}>
-                    <span>{item.label}</span>
-                    <span style={{fontWeight:600,color:item.col}}>{item.val}</span>
-                  </div>
-                ))
-            }
-          </div>
-        </div>
-
-        {/* Hub centre */}
-        <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:8}}>
-          <div style={{width:130,height:130,borderRadius:"50%",border:"1.5px solid "+t.border,background:t.card,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,flexShrink:0}}>
-            <div style={{fontSize:24,marginBottom:2}}>⚡</div>
-            <div style={{fontSize:11,fontWeight:700,color:t.text}}>HaTi BD</div>
-            <div style={{fontSize:10,color:t.textDim}}>control tower</div>
-          </div>
-          <div style={{width:2,height:12,background:t.border,margin:"0 auto"}}/>
-          <div style={{width:"100%",background:t.card,border:"1px solid "+t.border,borderRadius:8,padding:"10px 12px",textAlign:"center"}}>
-            <div style={{fontSize:22,fontWeight:700,color:"#16a34a"}}>{activeOpps.length}</div>
-            <div style={{fontSize:10,color:t.textDim,marginTop:1}}>active companies</div>
-            <div style={{fontSize:10,color:"#16a34a",marginTop:2}}>activity logged &lt;14 days</div>
-          </div>
-          <div style={{width:"100%",background:t.card,border:"1px solid "+t.border,borderRadius:8,padding:"10px 12px",textAlign:"center"}}>
-            <div style={{fontSize:22,fontWeight:700,color:"#0891b2"}}>{actionsThisWeek.length + overdueEvents.length}</div>
-            <div style={{fontSize:10,color:t.textDim,marginTop:1}}>actions this week</div>
-            <div style={{fontSize:10,marginTop:2,color:overdueEvents.length>0?"#dc2626":"#16a34a"}}>
-              {overdueEvents.length>0?overdueEvents.length+" overdue · ":""}{actionsThisWeek.length} upcoming
-            </div>
-          </div>
-        </div>
-
-        {/* Right spokes */}
-        <div style={{display:"flex",flexDirection:"column",gap:10}}>
-          <div style={s.card}>
-            <div style={{...s.label,color:"#fb923c"}}>PEOPLE</div>
-            {[
-              {label:"People saved",val:(contacts||[]).length,col:"#fb923c"},
-              {label:"Hot contacts",val:(contacts||[]).filter(c=>c.warmth==="hot").length,col:"#dc2626"},
-              {label:"Warm",val:(contacts||[]).filter(c=>c.warmth==="warm").length,col:"#f59e0b"},
-              {label:"Companies with a contact",val:saved.filter(s=>(contacts||[]).some(c=>c.company&&s.name&&s.name.toLowerCase().includes(c.company.toLowerCase()))).length,col:"#16a34a"},
-            ].map((item,i)=>(
-              <div key={i} style={s.spokeItem}>
-                <span>{item.label}</span>
-                <span style={{fontWeight:600,color:item.col}}>{item.val}</span>
-              </div>
-            ))}
-          </div>
-          <div style={s.card}>
-            <div style={{...s.label,color:"#be185d"}}>TOP INDUSTRIES</div>
-            {topSectors.length===0
-              ? <div style={{fontSize:12,color:t.textDim,fontStyle:"italic"}}>No pipeline data yet</div>
-              : topSectors.map(([sector,count],i)=>(
-                  <div key={i} style={s.spokeItem}>
-                    <span>{sector}</span>
-                    <span style={{fontWeight:600,color:"#be185d"}}>{count} {count===1?"company":"companies"}</span>
-                  </div>
-                ))
-            }
-          </div>
         </div>
       </div>
 
-      {/* Timeline */}
-      <div style={s.card}>
-        <div style={s.label}>UPCOMING ACTIONS <span style={{fontWeight:400,letterSpacing:0,color:t.textDim}}>— next 14 days</span></div>
-        {overdueEvents.length>0&&<div style={{display:"flex",gap:6,marginBottom:8,flexWrap:"wrap"}}>
-          {overdueEvents.map((ev,i)=>(
-            <div key={i} style={{flexShrink:0,minWidth:110,padding:"6px 9px",borderRadius:7,border:"1px solid #ef444430",background:"#ef444410"}}>
-              <div style={{fontSize:10,color:"#dc2626",marginBottom:2}}>overdue</div>
-              <div style={{fontSize:11,fontWeight:600,color:t.text,lineHeight:1.3}}>{ev.cardName}</div>
-              <span style={{fontSize:10,padding:"1px 5px",borderRadius:3,background:calColor[ev.actionType]+"18"||"#81cf820",color:calColor[ev.actionType]||"#16a34a"}}>{ev.actionType}</span>
+      {/* ── WHERE THEY CAME FROM ── */}
+      {(()=>{
+        const bySrc = {};
+        saved.forEach(c=>{ bySrc[c.source] = (bySrc[c.source]||0)+1; });
+        const rows = Object.entries(bySrc).sort((a,b)=>b[1]-a[1]);
+        if(rows.length===0) return null;
+        const max = Math.max(...rows.map(r=>r[1]));
+        // Which source actually produces pilots, not just volume?
+        const wins = {};
+        saved.filter(c=>stageOf(c)==="decision").forEach(c=>{ wins[c.source]=(wins[c.source]||0)+1; });
+        return (
+          <div style={s.card}>
+            <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:10,marginBottom:10}}>
+              <span style={{...s.label,margin:0}}>Which searches are working</span>
+              <span style={s.meta}>companies found · pilots agreed</span>
             </div>
-          ))}
-        </div>}
-        {upcomingEvents.length===0&&overdueEvents.length===0
-          ? <div style={{fontSize:12,color:t.textDim,fontStyle:"italic"}}>No upcoming events scheduled. Add actions via the Calendar.</div>
-          : <div style={{display:"flex",gap:8,overflowX:"auto",paddingBottom:4}}>
-              {upcomingEvents.map((ev,i)=>{
-                const evDate = new Date(ev.datetime);
-                const daysAway = Math.ceil((evDate-now)/DAY);
-                const col = calColor[ev.actionType]||"#818cf8";
+            <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:"7px 22px"}}>
+              {rows.map(([src,n])=>{
+                const col = srcColor[src]||t.indigo;
                 return (
-                  <div key={i} style={{flexShrink:0,minWidth:118,display:"flex",flexDirection:"column",gap:3}}>
-                    <div style={{fontSize:10,color:t.textDim}}>
-                      {evDate.toLocaleDateString("en-GB",{day:"numeric",month:"short"})}
-                      {daysAway<=2&&<span style={{marginLeft:4,fontSize:9,padding:"1px 5px",borderRadius:3,background:"#dc262618",color:"#dc2626"}}>soon</span>}
-                    </div>
-                    <div style={{fontSize:11,fontWeight:600,color:t.text,lineHeight:1.3}}>{ev.cardName}</div>
-                    <span style={{fontSize:10,padding:"1px 6px",borderRadius:3,background:col+"18",color:col,display:"inline-block",width:"fit-content"}}>{ev.actionType}</span>
+                  <div key={src} style={{display:"flex",alignItems:"center",gap:9}}>
+                    <span style={{height:5,borderRadius:3,background:col,width:Math.round((n/max)*54)+"px",minWidth:6,flexShrink:0}}/>
+                    <span style={{fontSize:12,color:t.textMuted,flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sourceLabel(src)}</span>
+                    <span style={{...s.num,fontSize:12,color:t.text}}>{n}</span>
+                    <span style={{...s.num,fontSize:12,color:wins[src]?t.accent:t.textDim,minWidth:14,textAlign:"right"}}>{wins[src]||0}</span>
                   </div>
                 );
               })}
             </div>
-        }
-      </div>
-
-      {/* Legend */}
-      <div style={{display:"flex",flexWrap:"wrap",gap:12}}>
-        {[["#6ee7b7","Pilot Finder"],["#c084fc","Decision Makers"],["#fb923c","Pain Signals"],["#818cf8","Partners"],["#f6c90e","ICP Scan"],["#16a34a","Active (<14d)"],["#9ca3af","Gone quiet (>14d)"]].map(([col,lbl])=>(
-          <span key={lbl} style={{display:"flex",alignItems:"center",gap:4,fontSize:11,color:t.textDim}}>
-            <span style={{width:8,height:8,borderRadius:"50%",background:col,display:"inline-block",flexShrink:0}}/>
-            {lbl}
-          </span>
-        ))}
-      </div>
+          </div>
+        );
+      })()}
 
     </div>
   );
@@ -7662,7 +7806,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
           {(activeModule==="home"||activeModule==="tower"||activeModule==="settings"||activeModule==="pipeline"||activeModule==="calendar"||activeModule==="vault"||activeModule==="contacts")&&
             <div style={{flex:1,overflowY:"auto",minHeight:0}}>
               {activeModule==="home"&&<CommandCenter t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} saveToVault={saveToVault} hiddenModules={hiddenModules}/>}
-              {activeModule==="tower"&&<ControlTowerModule t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules}/>}
+              {activeModule==="tower"&&<ControlTowerModule t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
               {activeModule==="pipeline"&&<PipelineModule t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
               {activeModule==="settings"&&<SettingsModule t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
