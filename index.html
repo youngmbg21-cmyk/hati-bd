@@ -907,6 +907,43 @@ const Ic = {
 // ─── UTILITY ─────────────────────────────────────────────────────────────────
 const btn0 = { border:"none", cursor:"pointer", fontFamily:"inherit", transition:"all 0.15s" };
 
+// A text box that grows as you type, so long answers stay readable instead of
+// scrolling inside a two-line window. Still draggable if you want it bigger.
+const AutoTextarea = ({value, onChange, minRows=2, maxRows=16, style={}, ...rest}) => {
+  const ref = useRef(null);
+
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if(!el) return;
+    const cs = window.getComputedStyle(el);
+    // lineHeight can come back as "normal", which parses to NaN
+    const line = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 15) * 1.5;
+    const chrome = (parseFloat(cs.paddingTop)||0) + (parseFloat(cs.paddingBottom)||0)
+                 + (parseFloat(cs.borderTopWidth)||0) + (parseFloat(cs.borderBottomWidth)||0);
+    const min = line*minRows + chrome;
+    const max = line*maxRows + chrome;
+    el.style.height = "auto";                 // let it collapse first, or it only ever grows
+    const next = Math.min(max, Math.max(min, el.scrollHeight));
+    el.style.height = next + "px";
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [minRows, maxRows]);
+
+  // Re-fit when the text changes from anywhere, including AI auto-fill
+  useEffect(()=>{ fit(); }, [value, fit]);
+  // And once more after mount, when fonts have settled and the real line height is known
+  useEffect(()=>{ const id=setTimeout(fit,120); return ()=>clearTimeout(id); }, [fit]);
+
+  return (
+    <textarea
+      ref={ref}
+      value={value}
+      onChange={e=>{ onChange&&onChange(e); fit(); }}
+      style={{...style, resize:"vertical", overflowY:"hidden", lineHeight:style.lineHeight||1.55}}
+      {...rest}
+    />
+  );
+};
+
 // ─── PROFILE COMPLETENESS CHECK ──────────────────────────────────────────────
 const ProfileNudge = ({profile, t}) => {
   const hasProduct = !!(profile.productSummary||"").trim();
@@ -1558,7 +1595,7 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
         {savedMode&&<div style={{marginTop:10}}>
           <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:7}}>NOTES</div>
           {editingNote?<>
-            <textarea value={noteVal} onChange={e=>setNoteVal(e.target.value)} rows={3} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:7,color:t.text,fontSize:15,fontFamily:"inherit",resize:"vertical"}}/>
+            <AutoTextarea value={noteVal} onChange={e=>setNoteVal(e.target.value)} minRows={3} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:7,color:t.text,fontSize:15,fontFamily:"inherit"}}/>
             <div style={{display:"flex",gap:6,marginTop:5}}>
               <button onClick={()=>{onNoteChange&&onNoteChange(item.id,noteVal);setEditingNote(false);}} style={{...btn0,fontSize:15,fontWeight:700,padding:"5px 12px",borderRadius:6,background:moduleC+"20",border:"1px solid "+moduleC+"40",color:moduleC}}>Save</button>
               <button onClick={()=>{setNoteVal(item.notes||"");setEditingNote(false);}} style={{...btn0,fontSize:15,padding:"5px 10px",borderRadius:6,background:"transparent",border:"1px solid "+t.border,color:t.textMuted}}>Cancel</button>
@@ -2227,13 +2264,13 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
           </select>
 
           <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:t.textDim,marginBottom:4}}>WHAT MAKES A GREAT FIT</div>
-          <textarea value={thesis.valueAdd} onChange={e=>setThesis(p=>({...p,valueAdd:e.target.value}))} placeholder="e.g. Multi-site operations, lots of suppliers, no in-house lawyer, growing fast…" rows={2} style={{width:"100%",padding:"7px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:15,fontFamily:"inherit",resize:"none",marginBottom:12}}/>
+          <AutoTextarea value={thesis.valueAdd} onChange={e=>setThesis(p=>({...p,valueAdd:e.target.value}))} placeholder="e.g. Multi-site operations, lots of suppliers, no in-house lawyer, growing fast…" minRows={3} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:14,fontFamily:"inherit",marginBottom:12,boxSizing:"border-box"}}/>
 
           <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:t.textDim,marginBottom:4}}>RULE THESE OUT (auto-disqualify)</div>
-          <textarea value={thesis.redFlags} onChange={e=>setThesis(p=>({...p,redFlags:e.target.value}))} placeholder="e.g. Already using contract software, under 10 staff, public sector, single-site retail…" rows={2} style={{width:"100%",padding:"7px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:15,fontFamily:"inherit",resize:"none",marginBottom:12}}/>
+          <AutoTextarea value={thesis.redFlags} onChange={e=>setThesis(p=>({...p,redFlags:e.target.value}))} placeholder="e.g. Already using contract software, under 10 staff, public sector, single-site retail…" minRows={3} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:14,fontFamily:"inherit",marginBottom:12,boxSizing:"border-box"}}/>
 
           <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:t.textDim,marginBottom:4}}>ANYTHING ELSE</div>
-          <textarea value={thesis.customInstructions} onChange={e=>setThesis(p=>({...p,customInstructions:e.target.value}))} placeholder="Any other instructions for the search…" rows={2} style={{width:"100%",padding:"7px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:15,fontFamily:"inherit",resize:"none",marginBottom:14}}/>
+          <AutoTextarea value={thesis.customInstructions} onChange={e=>setThesis(p=>({...p,customInstructions:e.target.value}))} placeholder="Any other instructions for the search…" minRows={2} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:14,fontFamily:"inherit",marginBottom:14,boxSizing:"border-box"}}/>
 
           {dmLastScanned&&<div style={{fontSize:12,color:t.textDim,textAlign:"center",marginBottom:6}}>Last scanned: {formatLastScanned(dmLastScanned)}</div>}
           <button onClick={loading?cancelScan:runScan} disabled={!loading&&(!apiKey||!thesisComplete)} style={{...btn0,width:"100%",padding:14,borderRadius:8,fontSize:15,fontWeight:700,color:"#fff",background:loading?"#ef4444":(!apiKey||!thesisComplete)?t.border:"linear-gradient(135deg,"+moduleColor+",#f59e0b)",display:"flex",alignItems:"center",justifyContent:"center",gap:8,transition:"background 0.2s"}}>
@@ -4734,7 +4771,7 @@ const ContactsModule = ({t, isMobile, contacts, setContacts, activityLog, saved,
           <div style={{background:t.card,border:"1px solid "+t.border,borderRadius:8,padding:"12px 14px"}}>
             <div style={{fontSize:11,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:6}}>NOTES</div>
             {editingContact===selected.id
-              ? <><textarea value={editNote} onChange={e=>setEditNote(e.target.value)} rows={3} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:13,fontFamily:"inherit",resize:"vertical",boxSizing:"border-box",marginBottom:6}}/>
+              ? <><AutoTextarea value={editNote} onChange={e=>setEditNote(e.target.value)} minRows={3} style={{width:"100%",padding:"8px 10px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:6,color:t.text,fontSize:13,fontFamily:"inherit",boxSizing:"border-box",marginBottom:6}}/>
                   <div style={{display:"flex",gap:6}}>
                     <button onClick={()=>{updateContact(selected.id,{notes:editNote});setEditingContact(null);}} style={{...btn0,fontSize:12,fontWeight:700,padding:"4px 12px",borderRadius:5,background:contactColor+"20",border:"1px solid "+contactColor+"40",color:contactColor}}>Save</button>
                     <button onClick={()=>setEditingContact(null)} style={{...btn0,fontSize:12,padding:"4px 10px",borderRadius:5,background:"transparent",border:"1px solid "+t.border,color:t.textMuted}}>Cancel</button>
@@ -5001,9 +5038,9 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
         <label style={labelS}>YOUR TITLE & COMPANY</label>
         <input value={localProfile.title||""} onChange={e=>updateP("title",e.target.value)} placeholder="e.g. Founder, HaTi" style={inputS}/>
         <label style={labelS}>YOUR BACKGROUND</label>
-        <textarea value={localProfile.summary||""} onChange={e=>updateP("summary",e.target.value)} rows={3} placeholder="A short note on your background — used to find warm introduction paths into target companies." style={{...inputS,resize:"vertical"}}/>
+        <AutoTextarea value={localProfile.summary||""} onChange={e=>updateP("summary",e.target.value)} minRows={3} placeholder="A short note on your background — used to find warm introduction paths into target companies." style={{...inputS}}/>
         <label style={labelS}>NETWORKS & PAST EMPLOYERS (one per line)</label>
-        <textarea value={(localProfile.highlights||[]).join("\n")} onChange={e=>updateP("highlights",e.target.value.split("\n"))} rows={6} style={{...inputS,resize:"vertical"}} placeholder={"Companies you've worked at\nIndustry bodies you belong to\nUniversities, chambers of commerce, accelerators\nCountries you've worked in"}/>
+        <AutoTextarea value={(localProfile.highlights||[]).join("\n")} onChange={e=>updateP("highlights",e.target.value.split("\n"))} minRows={5} style={{...inputS}} placeholder={"Companies you've worked at\nIndustry bodies you belong to\nUniversities, chambers of commerce, accelerators\nCountries you've worked in"}/>
       </div>
 
       {/* HaTi Product Profile */}
@@ -5013,17 +5050,17 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
         <label style={labelS}>PRODUCT NAME</label>
         <input value={localProfile.productName||"HaTi"} onChange={e=>updateP("productName",e.target.value)} style={inputS}/>
         <label style={labelS}>WHAT IT DOES</label>
-        <textarea value={localProfile.productSummary||""} onChange={e=>updateP("productSummary",e.target.value)} rows={4} placeholder="One paragraph. e.g. HaTi is a contract lifecycle management tool for small and mid-sized companies. It stores every contract in one place, tracks renewal and expiry dates, flags risky clauses, and sends reminders before deadlines are missed." style={{...inputS,resize:"vertical"}}/>
+        <AutoTextarea value={localProfile.productSummary||""} onChange={e=>updateP("productSummary",e.target.value)} minRows={4} placeholder="One paragraph. e.g. HaTi is a contract lifecycle management tool for small and mid-sized companies. It stores every contract in one place, tracks renewal and expiry dates, flags risky clauses, and sends reminders before deadlines are missed." style={{...inputS}}/>
         <label style={labelS}>THE PROBLEM IT SOLVES</label>
-        <textarea value={localProfile.problemSolved||""} onChange={e=>updateP("problemSolved",e.target.value)} rows={3} placeholder="e.g. SMEs keep contracts in email, shared drives and filing cabinets. Renewals auto-roll unnoticed, obligations get missed, and nobody can answer 'what did we agree?' without digging for hours." style={{...inputS,resize:"vertical"}}/>
+        <AutoTextarea value={localProfile.problemSolved||""} onChange={e=>updateP("problemSolved",e.target.value)} minRows={3} placeholder="e.g. SMEs keep contracts in email, shared drives and filing cabinets. Renewals auto-roll unnoticed, obligations get missed, and nobody can answer 'what did we agree?' without digging for hours." style={{...inputS}}/>
         <label style={labelS}>WHAT A PILOT INVOLVES</label>
-        <textarea value={localProfile.pilotOffer||""} onChange={e=>updateP("pilotOffer",e.target.value)} rows={3} placeholder="e.g. 8-week pilot. We load up to 100 of their existing contracts, set up renewal alerts, train two users, and review results at week 8. Free of charge, they keep the data either way." style={{...inputS,resize:"vertical"}}/>
+        <AutoTextarea value={localProfile.pilotOffer||""} onChange={e=>updateP("pilotOffer",e.target.value)} minRows={3} placeholder="e.g. 8-week pilot. We load up to 100 of their existing contracts, set up renewal alerts, train two users, and review results at week 8. Free of charge, they keep the data either way." style={{...inputS}}/>
         <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:7}}>
-          <div><label style={labelS}>PRICING MODEL</label><textarea value={localProfile.pricingModel||""} onChange={e=>updateP("pricingModel",e.target.value)} rows={2} placeholder="e.g. £250/month per company, up to 10 users" style={{...inputS,resize:"vertical"}}/></div>
-          <div><label style={labelS}>KNOWN COMPETITORS</label><textarea value={localProfile.competitors||""} onChange={e=>updateP("competitors",e.target.value)} rows={2} placeholder="e.g. Ironclad, PandaDoc, spreadsheets and shared drives" style={{...inputS,resize:"vertical"}}/></div>
+          <div><label style={labelS}>PRICING MODEL</label><AutoTextarea value={localProfile.pricingModel||""} onChange={e=>updateP("pricingModel",e.target.value)} minRows={2} placeholder="e.g. £250/month per company, up to 10 users" style={{...inputS}}/></div>
+          <div><label style={labelS}>KNOWN COMPETITORS</label><AutoTextarea value={localProfile.competitors||""} onChange={e=>updateP("competitors",e.target.value)} minRows={2} placeholder="e.g. Ironclad, PandaDoc, spreadsheets and shared drives" style={{...inputS}}/></div>
         </div>
         <label style={labelS}>WHY HaTi RATHER THAN THE ALTERNATIVES</label>
-        <textarea value={localProfile.differentiators||""} onChange={e=>updateP("differentiators",e.target.value)} rows={3} placeholder="e.g. Priced for SMEs, not enterprises. Live in a week, not six months. No legal team required to run it. Works offline-first for markets with patchy connectivity." style={{...inputS,resize:"vertical"}}/>
+        <AutoTextarea value={localProfile.differentiators||""} onChange={e=>updateP("differentiators",e.target.value)} minRows={3} placeholder="e.g. Priced for SMEs, not enterprises. Live in a week, not six months. No legal team required to run it. Works offline-first for markets with patchy connectivity." style={{...inputS}}/>
       </div>
 
       {/* Ideal Customer Profile — shared defaults */}
@@ -5043,7 +5080,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
           <input type="number" value={localProfile.icpDealMax||0} onChange={e=>updateP("icpDealMax",Math.max(0,parseInt(e.target.value)||0))} style={{...inputS,fontFamily:"'DM Mono',monospace"}}/>
         </div>
         <label style={labelS}>WHO SIGNS THE DEAL</label>
-        <textarea value={localProfile.icpBuyerRoles||""} onChange={e=>updateP("icpBuyerRoles",e.target.value)} rows={2} placeholder="e.g. General Counsel, Head of Legal, COO, CFO, Operations Director" style={{...inputS,resize:"vertical"}}/>
+        <AutoTextarea value={localProfile.icpBuyerRoles||""} onChange={e=>updateP("icpBuyerRoles",e.target.value)} minRows={2} placeholder="e.g. General Counsel, Head of Legal, COO, CFO, Operations Director" style={{...inputS}}/>
       </div>
 
       {/* Scan Defaults */}
@@ -5487,7 +5524,7 @@ const ActivityLogModal = ({t, item, onSave, onClose}) => {
         </div>
 
         <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.07em",color:t.textDim,marginBottom:6}}>NOTE <span style={{fontWeight:400,textTransform:"none",color:t.textDim}}>(optional)</span></div>
-        <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="What happened? Key points from the conversation…" rows={3} style={{width:"100%",padding:"9px 11px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:7,color:t.text,fontSize:14,fontFamily:"inherit",resize:"vertical",boxSizing:"border-box",marginBottom:16}}/>
+        <AutoTextarea value={note} onChange={e=>setNote(e.target.value)} placeholder="What happened? Key points from the conversation…" minRows={3} style={{width:"100%",padding:"9px 11px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:7,color:t.text,fontSize:14,fontFamily:"inherit",boxSizing:"border-box",marginBottom:16}}/>
 
         <div style={{display:"flex",gap:8}}>
           <button onClick={save} style={{...btn0,flex:1,padding:"10px",borderRadius:8,fontSize:15,fontWeight:700,background:"linear-gradient(135deg,"+selectedType.color+","+selectedType.color+"cc)",color:"#07090f",border:"none"}}>
@@ -5588,7 +5625,7 @@ const ScheduleEventModal = ({t, item, events, onSave, onClose}) => {
         {/* Notes */}
         <div style={{marginBottom:12}}>
           <div style={{fontSize:12,fontWeight:700,letterSpacing:"0.08em",color:t.textDim,marginBottom:5}}>NOTES (optional)</div>
-          <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} placeholder="What do you want to do or remember?" style={{...inputS,resize:"vertical"}}/>
+          <AutoTextarea value={notes} onChange={e=>setNotes(e.target.value)} minRows={2} placeholder="What do you want to do or remember?" style={{...inputS}}/>
         </div>
 
         {/* Reminder toggle */}
@@ -6315,13 +6352,13 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
               <input value={product.productName||""} onChange={e=>updateProduct("productName",e.target.value)} placeholder="HaTi" style={inS}/>
 
               <label style={lbl}>WHAT DOES IT DO?</label>
-              <textarea value={product.productSummary||""} onChange={e=>updateProduct("productSummary",e.target.value)} rows={4} placeholder="e.g. HaTi is a contract management tool for small and mid-sized companies. It keeps every contract in one place, tracks renewal and expiry dates, flags risky clauses, and warns you before a deadline is missed." style={inS}/>
+              <AutoTextarea value={product.productSummary||""} onChange={e=>updateProduct("productSummary",e.target.value)} minRows={4} placeholder="e.g. HaTi is a contract management tool for small and mid-sized companies. It keeps every contract in one place, tracks renewal and expiry dates, flags risky clauses, and warns you before a deadline is missed." style={inS}/>
 
               <label style={lbl}>WHAT PROBLEM DOES IT SOLVE?</label>
-              <textarea value={product.problemSolved||""} onChange={e=>updateProduct("problemSolved",e.target.value)} rows={3} placeholder="e.g. Smaller companies keep contracts in email and shared drives. Renewals roll over unnoticed, obligations get missed, and nobody can answer 'what did we actually agree?' without hours of digging." style={inS}/>
+              <AutoTextarea value={product.problemSolved||""} onChange={e=>updateProduct("problemSolved",e.target.value)} minRows={3} placeholder="e.g. Smaller companies keep contracts in email and shared drives. Renewals roll over unnoticed, obligations get missed, and nobody can answer 'what did we actually agree?' without hours of digging." style={inS}/>
 
               <label style={lbl}>WHAT DOES A PILOT INVOLVE?</label>
-              <textarea value={product.pilotOffer||""} onChange={e=>updateProduct("pilotOffer",e.target.value)} rows={3} placeholder="e.g. An 8-week pilot. We load up to 100 of their existing contracts, set up renewal alerts, train two people, and review the results together at week 8." style={inS}/>
+              <AutoTextarea value={product.pilotOffer||""} onChange={e=>updateProduct("pilotOffer",e.target.value)} minRows={3} placeholder="e.g. An 8-week pilot. We load up to 100 of their existing contracts, set up renewal alerts, train two people, and review the results together at week 8." style={inS}/>
 
               <div style={{height:1,background:t.border,margin:"18px 0 4px"}}/>
               <div style={{fontSize:14,color:t.textMuted,marginBottom:2}}>And a little about you — used to sign outreach emails and to spot warm introductions.</div>
