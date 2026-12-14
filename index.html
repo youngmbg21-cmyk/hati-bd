@@ -1257,6 +1257,33 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
   return allText;
 };
 
+// ─── SHARED: READ A JSON ANSWER, REPAIR SMALL SLIPS ───────────────────────────
+// The AI sometimes writes a value with stray backslashes (\"cold\") or a trailing comma.
+// These readers try the answer as written, then the usual repairs; nothing is invented.
+const jsonRepairs = (slice) => [
+  slice,
+  slice.replace(/,\s*([}\]])/g,"$1"),
+  slice.replace(/\\"/g,"\"").replace(/,\s*([}\]])/g,"$1"),
+];
+const jsonTry = (slice) => { for(const v of jsonRepairs(slice)){ try { return {ok:true,v:JSON.parse(v)}; } catch(e){} } return {ok:false}; };
+const readJSONObject = (text) => {
+  const cleaned=String(text||"").replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
+  const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
+  if(i===-1||j<=i) throw new Error("No JSON returned");
+  const r=jsonTry(cleaned.substring(i,j+1));
+  if(r.ok&&r.v&&typeof r.v==="object") return r.v;
+  throw new Error("The answer was not readable");
+};
+// Read the answer; if it still cannot be read, ask the AI ONCE more to resend the same content cleanly (no search).
+const readJSONObjectOrAskAgain = async (provider, apiKey, text, label) => {
+  try { return readJSONObject(text); } catch(first) {
+    if(!String(text||"").includes("{")) throw first;
+    const again=await callLLM(provider,apiKey,[{role:"user",content:"Your answer below was meant to be one JSON object but it is not valid JSON. Return the SAME content as one valid JSON object. Change nothing else. Output only the JSON.\n\n"+String(text).slice(0,60000)}],[],"You are a JSON API. Return only raw JSON, no markdown.",(label||"JSON")+" retry",null);
+    try { return readJSONObject((again||[]).map(b=>b.text||"").join("")); }
+    catch(e){ throw new Error("the AI\u2019s answer could not be read, even after asking again. Press Look again to retry."); }
+  }
+};
+
 const extractJSON = (blocks) => {
   const full = blocks.map(b=>b.text||"").join("\n");
 
@@ -1275,6 +1302,7 @@ const extractJSON = (blocks) => {
   const arrEnd = cleaned.lastIndexOf("]");
   if(arrStart !== -1 && arrEnd > arrStart) {
     const slice = cleaned.substring(arrStart, arrEnd+1);
+    { const r=jsonTry(slice); if(r.ok) return r.v; }
     try { return JSON.parse(slice); } catch(e) {
       // Try fixing common issues: trailing commas, unescaped quotes
       try {
@@ -1293,7 +1321,7 @@ const extractJSON = (blocks) => {
   const objEnd = cleaned.lastIndexOf("}");
   if(objStart !== -1 && objEnd > objStart) {
     const slice = cleaned.substring(objStart, objEnd+1);
-    try { return [JSON.parse(slice)]; } catch(e) {}
+    { const r=jsonTry(slice); if(r.ok) return Array.isArray(r.v)?r.v:[r.v]; }
   }
 
   // Step 4: Try parsing the whole thing as JSON
@@ -3692,11 +3720,8 @@ Return ONLY valid JSON (no markdown, no backticks):
 readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the company — if something is unknown, say so. OUTPUT ONLY JSON.`;
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],[],"You are a JSON API. Return only raw JSON, no markdown, no backticks.","READINESS",null);
-      const full=blocks.map(b=>b.text).join("").trim();
-      const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i===-1||j===-1) throw new Error("No JSON in response");
-      const got=stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
+      const full=blocks.map(b=>b.text||"").join("").trim();
+      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,full,"READINESS"));
       // An answer with no score and no verdict is not a reading: say so, never draw a 0/100.
       if(typeof got.readinessScore!=="number"&&!got.verdict) throw new Error("the answer had no readiness score in it");
       setAnalysis(got);
@@ -4024,11 +4049,8 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
     try {
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
-      const full=blocks.map(b=>b.text).join("");
-      const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i===-1||j===-1) throw new Error("No JSON returned");
-      const parsed = stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
+      const full=blocks.map(b=>b.text||"").join("");
+      const parsed = stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,full,"NETWORK"));
       setAnalysis(parsed); setRanAt(new Date().toISOString());
       if(onSaveAnalysis && leadName(target)===leadName(item.name)) onSaveAnalysis(item.id||item.name, parsed);
     } catch(e){setError("Analysis failed: "+e.message);}
@@ -5345,10 +5367,8 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],[],"You extract structured product information. Return only valid JSON, no markdown, no explanation.","PRODUCT",null);
       const text=blocks.map(b=>b.text||"").join("").trim();
-      const cleaned=text.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i>-1&&j>-1){
-        const extracted=JSON.parse(cleaned.substring(i,j+1));
+      if(text.includes("{")){
+        const extracted=await readJSONObjectOrAskAgain(provider,apiKey,text,"PRODUCT");
         // Only overwrite fields the AI actually filled in
         const clean={}; for(const k in extracted){ if((extracted[k]||"").toString().trim()) clean[k]=extracted[k]; }
         setLocalProfile(p=>({...p,...clean}));
@@ -5665,11 +5685,8 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
     try {
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
-      const full=blocks.map(b=>b.text).join("");
-      const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i===-1||j===-1) throw new Error("No JSON returned");
-      const got=stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
+      const full=blocks.map(b=>b.text||"").join("");
+      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,full,"NETWORK"));
       const card=cardOf(item);
       if(card&&onSaveAnalysis) onSaveAnalysis(card.id||card.name, got);   // kept, even if the reader moved on
       if(run===niRun.n) setAnalysis(got);
@@ -6576,10 +6593,8 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
     try {
       const blocks=await callLLM(localProvider||"claude",localApiKey,[{role:"user",content:prompt}],[],"You extract structured product information. Return only valid JSON, no markdown, no explanation.","PRODUCT",null);
       const text=blocks.map(b=>b.text||"").join("").trim();
-      const cleaned=text.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i>-1&&j>-1){
-        const parsed=JSON.parse(cleaned.substring(i,j+1));
+      if(text.includes("{")){
+        const parsed=await readJSONObjectOrAskAgain(localProvider||"claude",localApiKey,text,"PRODUCT");
         const clean={}; for(const k in parsed){ if((parsed[k]||"").toString().trim()) clean[k]=parsed[k]; }
         setProduct(p=>({...p,...clean}));
         setExtractMsg("✓ Filled in below — check it and edit anything that's wrong");
@@ -8234,7 +8249,8 @@ Return JSON array of exactly ${requestedCount} items:
         let results = [];
         try {
           const m = raw.match(/\[[\s\S]*\]/);
-          results = m ? JSON.parse(m[0]) : [];
+          const r = m ? jsonTry(m[0]) : {ok:false};
+          results = r.ok&&Array.isArray(r.v) ? r.v : [];
         } catch(pe) { results = []; }
         const tagged = results.slice(0, requestedCount).map((r,idx)=>({...r, id:"chat-"+step.module+"-"+Date.now()+"-"+idx, source:step.module, scannedAt:new Date().toISOString()}));
         if(tagged.length > 0) allFound.push({module:step.module, geography:step.geography, results:tagged, step});

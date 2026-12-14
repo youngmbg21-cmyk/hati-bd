@@ -51,3 +51,6 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 - Fixed (Deep Check): pressing a company while "Look again" ran for it drew the old answer and lost the date; that press now waits. The "found" date reads the answer itself, so a sync does not drop it. The pop-up's "last run" date follows its newest answer.
 - Fixed (Deep Check): with no AI key, the error showed under the previous company's answer. The HaTi Agent read the target as "[object Object]" and never saw the kept answers; it now names the company and reads every kept answer on the cards.
 - Fixed: a warm-paths answer with no route found no longer raises a company's fit score; the Vault copy no longer stores the answer twice.
+
+## "Analysis failed: Unexpected token '\'" (14 Dec 2026)
+- Fixed: when the AI wrote a value with stray backslashes (\"cold\") or a trailing comma, Warm Intros, the Warm intro pop-up, Pilot readiness and both product-profile fillers gave up with "Analysis failed". One shared reader now repairs these small slips; if it still cannot read the answer it asks the AI once more to resend the same content cleanly, and says so plainly if that fails too. The finder screens' and the Agent's list readers use the same repairs (the Agent's scan used to show zero results silently).
