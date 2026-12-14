@@ -46,3 +46,8 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 - Fixed: pressing another company while one was still loading could draw the first company's answer under the second's name. Only the newest request now draws; the earlier answer is still kept on its own card.
 - Fixed: the card pop-up saved a search for a different typed target onto this card. Now it keeps only answers about the card's own company.
 - Changed: the page's "Save analysis" button (it saves a copy to the Document Vault) now reads "Save to Vault", as on Home.
+- Fixed (Deep Check): the "Warm intro" pop-up on the finder screens never saw a company's kept answer and kept nothing; every door to it now opens on the company's Pipeline card when it is in the Pipeline.
+- Fixed (Deep Check): a typed search for a Pipeline company ran without the company's details and replaced its better answer; it now runs with the card. Two cards whose names read alike could share one answer; a list press now uses its own card.
+- Fixed (Deep Check): pressing a company while "Look again" ran for it drew the old answer and lost the date; that press now waits. The "found" date reads the answer itself, so a sync does not drop it. The pop-up's "last run" date follows its newest answer.
+- Fixed (Deep Check): with no AI key, the error showed under the previous company's answer. The HaTi Agent read the target as "[object Object]" and never saw the kept answers; it now names the company and reads every kept answer on the cards.
+- Fixed: a warm-paths answer with no route found no longer raises a company's fit score; the Vault copy no longer stores the answer twice.
