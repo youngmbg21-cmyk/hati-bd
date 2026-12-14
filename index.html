@@ -1138,7 +1138,7 @@ const renderMD = (text, t) => {
           <div key={"tbl-"+i} style={{overflowX:"auto",margin:"10px 0"}}>
             <table style={{width:"100%",borderCollapse:"collapse",fontSize:15,fontFamily:"inherit"}}>
               <thead>
-                <tr style={{background:"linear-gradient(135deg,"+t.accent+"20,"+t.indigo+"20)"}}>
+                <tr style={{background:"#F5F5F7"}}>
                   {headers.map((h,hi)=><th key={hi} style={{padding:"8px 12px",textAlign:"left",fontWeight:600,fontSize:13,letterSpacing:"0.04em",color:t.text,borderBottom:"2px solid "+t.accent+"40",whiteSpace:"nowrap"}}>{h}</th>)}
                 </tr>
               </thead>
@@ -1504,6 +1504,8 @@ const cardMoneyPhrase = (item) => {
   if(!f) return null;
   return "about "+f.replace(/\s*\/\s*(yr|year)\b/i," a year");
 };
+// A link from an AI answer opens only if it is a web address (never javascript: or data:).
+const safeUrl = (u) => { try{ const x=new URL(String(u||"")); return /^https?:$/.test(x.protocol)?x.href:""; }catch{ return ""; } };
 const cardDomain = (u) => { try{ return u?new URL(u).hostname.replace(/^www\./,""):""; }catch{ return ""; } };
 const cardDay = (d) => { if(!d) return ""; const x=new Date(d); return isNaN(x)?"":x.toLocaleDateString("en-GB",{day:"numeric",month:"short"}); };
 // What fits and what is still missing, read off the fit score's four parts (nothing guessed).
@@ -1519,7 +1521,9 @@ const cardTicks = (item, profile, sc) => {
   const geo=b.fit===100||b.fit===82, sec=b.fit===100||b.fit===62;
   if(geos) out.push(geo?["Country",1]:["Not one of your countries",0]);
   if(secs) out.push(sec?["Industry",1]:["Not one of your industries",0]);
-  out.push(b.pain>=60?["Contract signal",1]:["Signal is weak",0]);
+  // A contract signal = a quoted reason that names contract work (one pain word or more); the score's base is 35.
+  const quoted=[...(item.painSignals||[]),...(item.fitReasons||[]),...(item.needReasons||[])].filter(Boolean).length>0;
+  out.push(quoted&&b.pain>=42?["Contract signal",1]:["No contract signal yet",0]);
   const who=[item.decisionMakerName||item.contactName,item.decisionMakerRole||item.probableRole].filter(Boolean);
   out.push(item.decisionMakerName||item.contactName?["Buyer: "+who.join(", "),1]:["Buyer not found yet",0]);
   return out;
@@ -1580,7 +1584,7 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
             {savedMode&&onSchedule&&<button onClick={stop(()=>onSchedule(item))} style={lk}>{cardScheduleCount>0?"Scheduled · "+cardScheduleCount:"Schedule"}</button>}
             <button onClick={stop(()=>onOpenNetwork&&onOpenNetwork(item))} style={lk}>Warm intro</button>
             <button onClick={stop(()=>onOpenDocs&&onOpenDocs(item))} style={lk}>Docs</button>
-            {item.sourceUrl&&<a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()} style={lk}>Source</a>}
+            {safeUrl(item.sourceUrl)&&<a href={safeUrl(item.sourceUrl)} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()} style={lk}>Source</a>}
             {savedMode
               ?(onRemove&&<button onClick={stop(()=>onRemove(item.id))} style={lq}>Remove</button>)
               :(onRemoveResult&&<button onClick={stop(()=>onRemoveResult(item.id))} style={lq}>Remove</button>)}
@@ -1638,7 +1642,7 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
 
         {/* Source link */}
         <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",marginBottom:10}}>
-          {item.sourceUrl&&<a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" style={{...btnOf(t,"link"),display:"inline-flex",alignItems:"center",gap:5}}>
+          {safeUrl(item.sourceUrl)&&<a href={safeUrl(item.sourceUrl)} target="_blank" rel="noopener noreferrer" style={{...btnOf(t,"link"),display:"inline-flex",alignItems:"center",gap:5}}>
             <Ic.ExternalLink size={10}/>{item.sourceName||"Source"}
           </a>}
           {item.postedDate&&<span style={{fontSize:12.5,color:t.textDim}}>Posted {new Date(item.postedDate).toLocaleDateString()}</span>}
@@ -1658,7 +1662,7 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
         {/* Panels rendered at app root level — see HatiBD */}
 
         {/* Notes */}
-        {savedMode&&item.annualUSD&&<div style={{marginTop:8,marginBottom:2}}>
+        {savedMode&&item.annualUSD>0&&<div style={{marginTop:8,marginBottom:2}}>
           <div style={{borderTop:"1px solid "+t.border,overflow:"hidden"}}>
             {/* Collapsed header — always visible */}
             <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 0",cursor:"pointer"}} onClick={e=>{e.stopPropagation();const el=e.currentTarget.nextSibling;el.style.display=el.style.display==="none"?"block":"none";}}>
@@ -1832,7 +1836,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
     <FinderLayout t={t} isMobile={isMobile}
       log={<ScanLog log={scanLog} onClear={()=>setScanLog([])} t={t}/>}
       config={<CfgSheet t={t} title="Config" open={configOpen} setOpen={setConfigOpen} isMobile={isMobile} note={null}
-        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={cancelScan} label={bsLastScanned?"Rescan":"Run Scan"} said={!apiKey?"Add an AI key in Settings to search":(selectedCountryNames.join(", ")+" · "+(allSectors?"all sectors":(sectors.join(", ")||"no sectors")))}/>}>
+        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={cancelScan} label={bsLastScanned?"Rescan":"Run Scan"} said={!apiKey?"Add an AI key in Settings to search":((selectedCountryNames.join(", ")||"Pick a country")+" · "+(allSectors?"all sectors":(sectors.join(", ")||"no sectors")))}/>}>
           <ContinentCountryPicker selected={countries} onChange={setCountries} max={5} color={moduleColor} storageKey="bs" t={t}/>
           <div style={{marginTop:8}}>
           <CategorySectorPicker selected={sectors} onChange={setSectors} max={5} color={moduleColor} storageKey="bs" t={t} allMode={allSectors} onToggleAll={()=>{setAllSectors(!allSectors);setSectors([]);}}/>
@@ -1938,7 +1942,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
     <FinderLayout t={t} isMobile={isMobile}
       log={<ScanLog log={scanLog} onClear={()=>setScanLog([])} t={t}/>}
       config={<CfgSheet t={t} title="Config" open={configOpen} setOpen={setConfigOpen} isMobile={isMobile} note={null}
-        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={cancelScan} label={vsLastScanned?"Rescan":"Find Partners"} said={!apiKey?"Add an AI key in Settings to search":(selectedCountryNames.join(", ")+" · "+(allSectors?"all sectors":(sectors.join(", ")||"no sectors")))}/>}>
+        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={cancelScan} label={vsLastScanned?"Rescan":"Find Partners"} said={!apiKey?"Add an AI key in Settings to search":((selectedCountryNames.join(", ")||"Pick a country")+" · "+(allSectors?"all sectors":(sectors.join(", ")||"no sectors")))}/>}>
           <ContinentCountryPicker selected={countries} onChange={setCountries} max={5} color={moduleColor} t={t}/>
           <div style={{marginTop:8}}><CategorySectorPicker selected={sectors} onChange={setSectors} max={5} color={moduleColor} t={t} allMode={allSectors} onToggleAll={()=>{setAllSectors(!allSectors);setSectors([])}}/></div>
       </CfgSheet>}>
@@ -2047,7 +2051,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
     <FinderLayout t={t} isMobile={isMobile}
       log={<ScanLog log={scanLog} onClear={()=>setScanLog([])} t={t}/>}
       config={<CfgSheet t={t} title="Config" open={configOpen} setOpen={setConfigOpen} isMobile={isMobile} note={null}
-        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={()=>{setLoading(false);setScanLog(p=>[...p,"⛔ Cancelled."]);}} label={esLastScanned?"Rescan":"Find Buyers"} said={!apiKey?"Add an AI key in Settings to search":(selectedCountryNames.join(", ")+" · "+(execFunction||"any department"))}/>}>
+        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={()=>{setLoading(false);setScanLog(p=>[...p,"⛔ Cancelled."]);}} label={esLastScanned?"Rescan":"Find Buyers"} said={!apiKey?"Add an AI key in Settings to search":((selectedCountryNames.join(", ")||"Pick a country")+" · "+(execFunction||"any department"))}/>}>
           <ContinentCountryPicker selected={countries} onChange={setCountries} max={5} color={moduleColor} t={t}/>
           <div style={{marginBottom:10}}>
             <Lbl t={t}>Which department</Lbl>
@@ -2170,7 +2174,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
     <FinderLayout t={t} isMobile={isMobile}
       log={<ScanLog log={scanLog} onClear={()=>setScanLog([])} t={t}/>}
       config={<CfgSheet t={t} title="Config" open={configOpen} setOpen={setConfigOpen} isMobile={isMobile} note={null}
-        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={cancelScan} label={shLastScanned?"Rescan":"Find Signals"} said={!apiKey?"Add an AI key in Settings to search":(selectedCountryNames.join(", ")+" · "+(allSectors?"all sectors":(sectors.join(", ")||"no sectors")))}/>}>
+        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||countries.length===0} onRun={runScan} onCancel={cancelScan} label={shLastScanned?"Rescan":"Find Signals"} said={!apiKey?"Add an AI key in Settings to search":((selectedCountryNames.join(", ")||"Pick a country")+" · "+(allSectors?"all sectors":(sectors.join(", ")||"no sectors")))}/>}>
           <ContinentCountryPicker selected={countries} onChange={setCountries} max={5} color={moduleColor} t={t}/>
           <Lbl t={t} right="employees">Min. company size</Lbl>
           <div style={{display:"flex",alignItems:"center",gap:4,marginBottom:4}}>
@@ -2276,7 +2280,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
     <FinderLayout t={t} isMobile={isMobile}
       log={<ScanLog log={scanLog} onClear={()=>setScanLog([])} t={t}/>}
       config={<CfgSheet t={t} title="Ideal customer" open={configOpen} setOpen={setConfigOpen} isMobile={isMobile} note={!thesisComplete?"Pick at least one country and one industry to start.":null}
-        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||!thesisComplete} onRun={runScan} onCancel={cancelScan} label={dmLastScanned?"Rescan":"Find Matches"} said={!apiKey?"Add an AI key in Settings to search":(thesis.geographies.join(", ")+(thesis.sectors.length?" · "+thesis.sectors.join(", "):""))}/>}>
+        foot={<RunFoot t={t} loading={loading} disabled={!apiKey||!thesisComplete} onRun={runScan} onCancel={cancelScan} label={dmLastScanned?"Rescan":"Find Matches"} said={!apiKey?"Add an AI key in Settings to search":((thesis.geographies.join(", ")||"Pick a country")+(thesis.sectors.length?" · "+thesis.sectors.join(", "):""))}/>}>
 
           <ContinentCountryPicker
             selected={thesis.geographies.map(n=>ALL_COUNTRIES_FLAT.find(c=>c.name===n)?.code).filter(Boolean)}
@@ -2326,7 +2330,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
 };
 
 // ─── MODULE: COMMAND CENTER ────────────────────────────────────────────────────
-const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider,profileComplete,gatedModules,activityLog,contacts,calendarEvents,saveToVault,hiddenModules,onOpenDocs}) => {
+const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider,profileComplete,gatedModules,activityLog,contacts,calendarEvents,saveToVault,hiddenModules,onOpenDocs,onSchedule}) => {
   const now=new Date();
   const hr=now.getHours();
   const greeting=hr<12?"Good morning":hr<17?"Good afternoon":"Good evening";
@@ -2574,7 +2578,7 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
     {key:"overdue", tone:"ruby", title:"Overdue", note:"actions you've already missed", total:overdueEvents.length,
       rows:overdueEvents.slice(0,4).map(e=>({key:e.id, kind:"days", lead:Math.max(1,Math.floor((now-new Date(e.datetime))/DAY))+"d", name:e.cardName||"Untitled",
         meta:(e.actionType||"").replace(/_/g," ")+" was due "+new Date(e.datetime).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+(e.cardRegion?" · "+e.cardRegion:""),
-        quote:e.notes||painOf(cardOfEvent(e)), act:{label:"Reschedule",go:goCalendar}})),
+        quote:e.notes||painOf(cardOfEvent(e)), act:{label:"Reschedule",go:onSchedule?()=>onSchedule({...(cardOfEvent(e)||{}),id:e.cardId,name:e.cardName,region:e.cardRegion,sector:e.cardSector,_replace:e}):goCalendar}})),
       more:overdueEvents.length>4?"+"+(overdueEvents.length-4)+" more in the Calendar":null},
     {key:"today", tone:"green", title:"Booked today", note:"from your calendar", total:todayEvents.length,
       rows:todayEvents.map(e=>({key:e.id, kind:"time", lead:fmtTime(e.datetime), name:e.cardName||"Untitled",
@@ -2697,6 +2701,10 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
                         <span style={{fontSize:12.5,color:t.textDim,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.meta}</span>
                       </div>
                       {r.quote&&<div style={{fontSize:13.5,color:t.textMuted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>“{r.quote}”</div>}
+                      {isMobile&&(r.act||!r.noOpen)&&<div style={{display:"flex",gap:14,alignItems:"center",marginTop:6}}>
+                        {r.act&&<button onClick={r.act.go} style={lit?{...B("black"),padding:"5px 13px"}:B("link")}>{r.act.label}</button>}
+                        {!r.noOpen&&<button onClick={goPipeline} style={{...B("grey"),padding:"4px 12px",fontSize:13}}>Open</button>}
+                      </div>}
                     </div>
                     {!isMobile&&(r.act?<button onClick={r.act.go} style={lit?{...B("black"),padding:"5px 13px"}:B("link")}>{r.act.label}</button>:<span/>)}
                     {!isMobile&&(!r.noOpen?<button onClick={goPipeline} style={{...B("grey"),padding:"4px 12px",fontSize:13}}>Open</button>:<span/>)}
@@ -3124,6 +3132,8 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
 
   // The next step for each card: its earliest open calendar event (nothing guessed).
   const calEvents=(()=>{try{return storage.get("oos-calendar-events")||[];}catch{return [];}})();
+  // The bin asks once in place before a company leaves the Pipeline.
+  const [armRm,setArmRm]=useState(null);
   const nextStepOf=(item)=>{
     const id=item.id||item.name;
     const ev=calEvents.filter(e=>e.cardId===id&&!e.completed&&e.datetime).sort((a,b)=>String(a.datetime).localeCompare(String(b.datetime)))[0];
@@ -3186,7 +3196,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
 
       {/* KANBAN VIEW */}
       {view==="kanban"&&saved.length>0&&<div style={{overflowX:"auto",paddingBottom:8}}>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(5,minmax("+(isMobile?200:0)+"px,1fr))",gap:10,minWidth:isMobile?1040:0,alignItems:"start"}}>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(5,minmax("+(isMobile?200:0)+"px,1fr))",gap:10,minWidth:isMobile?1040:0,alignItems:"stretch"}}>
           {KANBAN_STAGES.map((stage,si)=>{
             const items=filtered.filter(i=>getStage(i)===stage.key).sort((a,b)=>{ try{return scoreOpportunity(b,profile).total-scoreOpportunity(a,profile).total;}catch{return 0;} });
             const isOver=dragOver===stage.key;
@@ -3195,7 +3205,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
               <div key={stage.key}
                 onDragOver={e=>handleDragOver(e,stage.key)}
                 onDrop={e=>handleDrop(e,stage.key)}
-                style={{minWidth:0,border:"1px solid "+(isOver?stage.color:t.border),borderRadius:10,background:PAL.isLight?(isOver?"#F1F6F3":"#FAFAFB"):t.surface,overflow:"hidden",minHeight:200}}>
+                style={{minWidth:0,border:"1px solid "+(isOver?stage.color:t.border),borderRadius:10,background:PAL.isLight?(isOver?"#F1F6F3":"#FAFAFB"):t.surface,overflow:"hidden",minHeight:isMobile?200:"calc(100vh - 290px)"}}>
                 <div style={{display:"flex",alignItems:"center",gap:8,padding:"9px 12px",fontSize:14,fontWeight:500,color:t.text,borderBottom:"1px solid "+t.border,background:t.card,borderTop:"3px solid "+stage.color}}>
                   <span style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",minWidth:0}}>{stage.label}</span>
                   <span style={{fontSize:12,fontWeight:500,color:t.textMuted,background:PAL.isLight?"#F0F0F3":t.input,borderRadius:999,padding:"0 8px",fontVariantNumeric:"tabular-nums",flexShrink:0}}>{items.length}</span>
@@ -3218,8 +3228,8 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                             <div style={{color:t.textDim,fontSize:12.5,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{[item.region,item.sector].filter(Boolean).join(" · ")}</div>
                           </div>
                         </div>
-                        <div style={{fontSize:12.5,color:STEP_INK[nx.cls],margin:"8px 0 7px",display:"flex",gap:6,alignItems:"baseline",minWidth:0}}>
-                          <span style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={nx.text}>{nx.text}</span>
+                        <div style={{fontSize:12.5,color:STEP_INK[nx.cls],margin:"8px 0 7px",display:"flex",gap:6,alignItems:"flex-start",minWidth:0}}>
+                          <span style={{minWidth:0,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",lineHeight:1.4}} title={nx.text}>{nx.text}</span>
                           {dIn!=null&&<small style={{marginLeft:"auto",color:PAL.isLight?"#8E8E93":t.textDim,fontSize:12,whiteSpace:"nowrap",flexShrink:0}}>{dIn}d here</small>}
                         </div>
                         <div style={{display:"flex",alignItems:"center",marginBottom:8}} role="group" aria-label="Move to stage">
@@ -3234,8 +3244,13 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                         </div>
                         <div style={{display:"flex",gap:12,alignItems:"center",borderTop:"1px solid "+t.border,paddingTop:7}}>
                           <button onClick={()=>onOpenChat(item)} style={{...btnOf(t,"link"),fontSize:12.5}}>Research</button>
-                          {onSchedule&&<button onClick={()=>onSchedule(item)} title={kCount>0?kCount+" scheduled":""} style={{...btnOf(t,"link"),fontSize:12.5}}>Schedule</button>}
-                          <button onClick={()=>removeOpp(item.id)} title="Remove from Pipeline" aria-label={"Remove "+item.name+" from Pipeline"} style={{...btn0,background:"transparent",padding:2,marginLeft:"auto",color:t.textDim,display:"inline-flex"}}><Ic.Trash2 size={13}/></button>
+                          {onSchedule&&armRm!==item.id&&<button onClick={()=>onSchedule(item)} style={{...btnOf(t,"link"),fontSize:12.5,whiteSpace:"nowrap"}}>{kCount>0?"Scheduled · "+kCount:"Schedule"}</button>}
+                          {armRm===item.id
+                            ? <span style={{marginLeft:"auto",display:"inline-flex",gap:10,alignItems:"center"}}>
+                                <button onClick={()=>{removeOpp(item.id);setArmRm(null);}} style={{...btnOf(t,"link"),fontSize:12.5,color:ST.ruby.fg,textDecorationColor:ST.ruby.dot}}>Remove</button>
+                                <button onClick={()=>setArmRm(null)} style={{...btnOf(t,"quiet"),fontSize:12.5}}>Keep</button>
+                              </span>
+                            : <button onClick={()=>setArmRm(item.id)} title="Remove from Pipeline" aria-label={"Remove "+item.name+" from Pipeline"} style={{...btn0,background:"transparent",padding:2,marginLeft:"auto",color:t.textDim,display:"inline-flex"}}><Ic.Trash2 size={13}/></button>}
                         </div>
                       </div>
                     );
@@ -3356,8 +3371,11 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
       const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
       const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
       if(i===-1||j===-1) throw new Error("No JSON in response");
-      setAnalysis(stripCiteTags(JSON.parse(cleaned.substring(i,j+1))));
-    } catch(e){ setError("Could not assess this one: "+e.message); }
+      const got=stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
+      // An answer with no score and no verdict is not a reading: say so, never draw a 0/100.
+      if(typeof got.readinessScore!=="number"&&!got.verdict) throw new Error("the answer had no readiness score in it");
+      setAnalysis(got);
+    } catch(e){ setError("Could not assess this one: "+e.message+". Try again, or check the AI key in Settings."); }
     setLoading(false);
   };
 
@@ -3371,7 +3389,7 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
     const li=(arr,color)=>(arr||[]).map(x=>`<div style="font-size:13px;color:${color};margin-bottom:4px;">${x}</div>`).join("");
     return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Pilot Readiness — ${item.name}</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:32px;color:#111;line-height:1.6;}h1{font-size:22px;font-weight:800;margin-bottom:4px;}h2{font-size:14px;font-weight:700;color:#6b7280;letter-spacing:0.06em;text-transform:uppercase;margin:22px 0 8px;}.meta{color:#6b7280;font-size:13px;margin-bottom:20px;}.section{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#374151;}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;}.score{background:${sc}18;border:1px solid ${sc}55;border-radius:10px;padding:14px 16px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;}.next{background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 14px;font-size:13px;color:#166534;}</style></head>
 <body>
-<h1>🩺 Pilot Readiness</h1>
+<h1>Pilot readiness</h1>
 <p class="meta">${item.name} · ${item.region||""} · ${new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})}</p>
 <div class="score"><div><div style="font-size:11px;letter-spacing:0.06em;color:#6b7280;font-weight:700">READINESS</div><div style="font-size:17px;font-weight:800;color:${sc}">${analysis.readinessLabel||""}</div></div><div style="font-size:30px;font-weight:800;color:${sc}">${analysis.readinessScore||0}<span style="font-size:15px">/100</span></div></div>
 <div class="section">${analysis.verdict||""}</div>
@@ -3385,7 +3403,7 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
 
   const handlePrint=()=>{
     const html=buildHTML(); if(!html) return;
-    const w=window.open("","_blank"); w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(html,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"]}):html); w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
+    printHati(html);
   };
 
   const mob=window.innerWidth<=600;
@@ -3397,7 +3415,7 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
         {/* Header */}
         <div style={{padding:"16px 18px",borderBottom:"1px solid "+t.border,display:"flex",alignItems:"flex-start",gap:10,flexShrink:0}}>
           <div style={{flex:1,minWidth:0}}>
-            <div style={{fontSize:16,fontWeight:600,color:t.text,marginBottom:2}}>🩺 Pilot Readiness</div>
+            <div style={{fontSize:18,fontWeight:600,fontFamily:SERIF,color:t.text,marginBottom:2}}>Pilot readiness</div>
             <div style={{fontSize:14,color:t.textMuted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}{item.region?" · "+item.region:""}</div>
           </div>
           {analysis&&<button onClick={handlePrint} title="Print or save as PDF" style={{...btn0,padding:"6px 10px",borderRadius:7,background:"transparent",border:"1px solid "+t.border,color:t.textMuted,display:"flex",alignItems:"center",gap:5,fontSize:13,fontWeight:600}}><Ic.Printer size={12}/> Print</button>}
@@ -3411,14 +3429,14 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
             <div style={{marginTop:12,fontSize:15}}>Working out how ready they are…</div>
           </div>}
 
-          {error&&<div style={{padding:"12px 14px",background:PAL.red+"15",border:"1px solid "+PAL.red+"40",borderRadius:8,color:PAL.red,fontSize:14,lineHeight:1.6}}>
+          {error&&<div style={{padding:"12px 14px",background:ST.ruby.bg,borderRadius:10,color:ST.ruby.fg,fontSize:14,lineHeight:1.6}}>
             {error}
             <button onClick={runAnalysis} style={{...btn0,display:"block",marginTop:10,padding:"7px 14px",borderRadius:7,background:"transparent",border:"1px solid "+t.border,color:t.textMuted,fontSize:13,fontWeight:600}}>Try again</button>
           </div>}
 
           {analysis&&<>
             {/* Score */}
-            <div style={{padding:"12px 14px",background:sc+"15",border:"1px solid "+sc+"40",borderRadius:10,marginBottom:14,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}}>
+            <div style={{padding:"12px 14px",background:"#fff",border:"1px solid "+t.border,borderRadius:10,marginBottom:14,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}}>
               <div style={{minWidth:0}}>
                 <div style={{fontSize:13,fontWeight:500,color:t.textDim}}>Readiness</div>
                 <div style={{fontSize:16,fontWeight:600,color:sc}}>{analysis.readinessLabel||""}</div>
@@ -3444,10 +3462,10 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
             {(analysis.blockers||[]).length>0&&<>
               <div style={{fontSize:13,fontWeight:500,color:t.textDim,marginBottom:8}}>What could block this</div>
               {(analysis.blockers||[]).map((b,i)=>(
-                <div key={i} style={{padding:"10px 12px",background:t.card,border:"1px solid "+t.border,borderLeft:"3px solid "+sevColor(b.severity),borderRadius:8,marginBottom:8}}>
+                <div key={i} style={{padding:"10px 12px",background:t.card,border:"1px solid "+t.border,borderRadius:8,marginBottom:8}}>
                   <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,marginBottom:5}}>
                     <span style={{fontSize:15,fontWeight:600,color:t.text}}>{b.blocker}</span>
-                    <span style={{fontSize:11,fontWeight:600,padding:"2px 7px",borderRadius:4,background:sevColor(b.severity)+"20",color:sevColor(b.severity),textTransform:"uppercase",flexShrink:0}}>{b.severity}</span>
+                    <span style={{fontSize:11,fontWeight:600,padding:"2px 7px",borderRadius:4,background:ST[b.severity==="high"?"ruby":b.severity==="medium"?"amber":"blue"].bg,color:ST[b.severity==="high"?"ruby":b.severity==="medium"?"amber":"blue"].fg,flexShrink:0}}>{statusWord(b.severity)}</span>
                   </div>
                   <div style={{fontSize:14,color:t.textMuted,lineHeight:1.6}}><strong style={{color:PAL.green}}>How to handle: </strong>{b.howToHandle}</div>
                 </div>
@@ -3543,6 +3561,42 @@ const NETWORK_STRATEGIES = {
 // One drawing for the page, the pop-up and the saved copy in the Vault: each route
 // from you to a person (a solid line when you are connected, dashed when cold), then
 // the answer's sections.
+// ── ONE PRINT, in HaTi's look: every Print button goes through printHati ──
+const HATI_PRINT_CSS = "body{font-family:Geist,system-ui,-apple-system,sans-serif;max-width:720px;margin:0 auto;padding:40px;color:#1D1D1F;line-height:1.65;font-size:14px;background:#fff}"
+  +"h1{font-family:'Source Serif 4',Georgia,serif;font-size:26px;font-weight:600;margin:0 0 4px;letter-spacing:-0.01em}"
+  +"h2{font-size:13px;font-weight:600;color:#1D1D1F;letter-spacing:0;text-transform:none;margin:22px 0 8px}"
+  +"p.meta{font-size:13px;color:#6E6E73;margin:0 0 22px}"
+  +".hp-sheet{border:1px solid #E5E5EA;border-radius:10px;padding:12px 16px;margin-bottom:10px}"
+  +".hp-badge{display:inline-block;font-size:12px;font-weight:500;padding:1px 8px;border-radius:999px}"
+  +".hp-foot{font-size:11.5px;color:#8E8E93;margin-top:32px}"
+  +"@media print{body{padding:0}}";
+const hpEsc = (x) => String(x==null?"":x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const printHati = (html) => {
+  // A whole document keeps its own words; HaTi's look is laid over it last, so every print wears it.
+  const dressed = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, "<style>"+HATI_PRINT_CSS+"</style></head>") : "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><style>"+HATI_PRINT_CSS+"</style></head><body>"+html+"</body></html>";
+  const w = window.open("","_blank"); if(!w) return;
+  w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(dressed,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"],ADD_ATTR:["target"]}):dressed);
+  w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
+};
+// The warm-intro answer as one printed page — used by Warm Intros, the pop-up and the Vault.
+const warmPrintHtml = (a, target, opts={}) => {
+  const tone = {hot:["#E3F1E8","#1F6B45"],warm:["#E3F1E8","#1F6B45"],cold:["#F2F2F5","#6E6E73"]};
+  const contacts = (a.keyContacts||[]).filter(c=>c&&c.name).map(c=>{const tn=tone[c.warmthLevel]||tone.cold;return `<div class="hp-sheet"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${hpEsc(c.name)}</strong><span class="hp-badge" style="background:${tn[0]};color:${tn[1]}">${hpEsc(statusWord(c.warmthLevel||"cold"))}</span></div><div style="font-size:13px;color:#6E6E73">${hpEsc(c.role)}</div>${c.connectionPath?`<div style="font-size:13.5px;margin-top:4px"><span style="color:#6E6E73">Path: </span>${hpEsc(c.connectionPath)}</div>`:""}${c.rationale?`<div style="font-size:13px;color:#6E6E73;margin-top:2px">${hpEsc(c.rationale)}</div>`:""}</div>`;}).join("");
+  const list = (arr,tag) => (arr||[]).filter(Boolean).length?`<${tag} style="margin:0;padding-left:18px">${arr.filter(Boolean).map(x=>`<li style="margin-bottom:4px">${hpEsc(x)}</li>`).join("")}</${tag}>`:"";
+  const day = new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"});
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${hpEsc(opts.title||("Warm paths into "+target))}</title></head><body>
+<h1>Warm paths into ${hpEsc(target)}</h1>
+<p class="meta">${[opts.region,day].filter(Boolean).map(hpEsc).join(" · ")}</p>
+${a.targetSummary?`<div class="hp-sheet">${hpEsc(a.targetSummary)}</div>`:""}
+${contacts?`<h2>Who can introduce you</h2>${contacts}`:""}
+${a.recommendedApproach?`<h2>How to go about it</h2><div class="hp-sheet" style="background:#F1F6F3;border-color:#D5E6DC">${hpEsc(a.recommendedApproach)}</div>`:""}
+${list(a.networkAngles,"ol")?`<h2>Network angles</h2>${list(a.networkAngles,"ol")}`:""}
+${list(a.icebreakers,"ul")?`<h2>Conversation starters</h2>${list(a.icebreakers,"ul")}`:""}
+${(a.mutualOrgs||[]).filter(Boolean).length?`<h2>Shared organisations</h2><p>${a.mutualOrgs.filter(Boolean).map(hpEsc).join(" · ")}</p>`:""}
+<p class="hp-foot">Made by HaTi BD${opts.me?" for "+hpEsc(opts.me):""}. An AI estimate: check each path before you use it.</p>
+</body></html>`;
+};
+
 const WARM_TONE = {hot:"green",warm:"green",cold:"gray"};
 const WarmAnswer = ({t, a, me, company, onSaveContact, isMobile}) => {
   if(!a) return null;
@@ -3654,40 +3708,10 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
     setLoading(false);
   };
 
-  const warmColor=w=>w==="hot"?PAL.red:w==="warm"?PAL.amber:PAL.blue;
 
   const handlePrint=()=>{
     if(!analysis) return;
-    const contacts=(analysis.keyContacts||[]).map(c=>`
-  <div style="border:1px solid #e5e7eb;border-left:4px solid ${warmColor(c.warmthLevel)};border-radius:8px;padding:12px 14px;margin-bottom:10px;">
-    <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-      <strong style="font-size:14px">${c.name}</strong>
-      <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:${warmColor(c.warmthLevel)}22;color:${warmColor(c.warmthLevel)};text-transform:uppercase">${c.warmthLevel}</span>
-    </div>
-    <div style="font-size:12px;color:#6b7280;margin-bottom:4px;">${c.role}</div>
-    <div style="font-size:13px;color:#374151;margin-bottom:4px;"><strong style="color:#4f46e5">Path: </strong>${c.connectionPath}</div>
-    <div style="font-size:12px;color:#6b7280;">${c.rationale}</div>
-  </div>`).join("");
-    const angles=(analysis.networkAngles||[]).map((a,i)=>`<div style="display:flex;gap:8px;margin-bottom:6px;"><span style="font-weight:700;color:#4f46e5;min-width:16px">${i+1}.</span><span style="font-size:13px;color:#374151">${a}</span></div>`).join("");
-    const icebreakers=(analysis.icebreakers||[]).map(a=>`<div style="padding:7px 10px;background:#f3f4f6;border-radius:5px;font-size:13px;color:#374151;margin-bottom:5px;border-left:2px solid #818cf8">"${a}"</div>`).join("");
-    const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Warm Intro Paths — ${target}</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:40px;color:#111;line-height:1.7;}h1{font-size:20px;font-weight:800;margin-bottom:4px;}h2{font-size:14px;font-weight:700;color:#6b7280;letter-spacing:0.06em;text-transform:uppercase;margin:20px 0 8px;}p.meta{font-size:13px;color:#6b7280;margin-bottom:24px;}.summary{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px;font-size:14px;color:#374151;margin-bottom:20px;line-height:1.7;}.approach{background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 14px;font-size:13px;color:#166534;margin-bottom:16px;}</style>
-</head><body>
-<h1>🕸 Warm Intro Paths</h1>
-<p class="meta">Target: <strong>${target}</strong> · ${item.region||""} · ${new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})}</p>
-${analysis.targetSummary?`<div class="summary">${analysis.targetSummary}</div>`:""}
-<h2>Key Contacts</h2>${contacts}
-${analysis.recommendedApproach?`<h2>Recommended Approach</h2><div class="approach">${analysis.recommendedApproach}</div>`:""}
-${angles?`<h2>Network Angles</h2>${angles}`:""}
-${icebreakers?`<h2>Conversation Starters</h2>${icebreakers}`:""}
-${(analysis.mutualOrgs||[]).filter(Boolean).length>0?`<h2>Shared Organisations</h2><div>${analysis.mutualOrgs.filter(Boolean).map(o=>`<span style="display:inline-block;padding:3px 10px;background:#ede9fe;color:#4f46e5;border-radius:4px;font-size:12px;margin:0 4px 4px 0">${o}</span>`).join("")}</div>`:""}
-<p style="font-size:11px;color:#9ca3af;margin-top:32px;font-style:italic;">Generated by HaTi BD for ${profile.name||"User"}</p>
-</body></html>`;
-    const w=window.open("","_blank");
-    w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(html,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"],ADD_ATTR:["target"]}):html);
-    w.document.close();
-    w.focus();
-    setTimeout(()=>w.print(),400);
+    printHati(warmPrintHtml(analysis, target, {region:item.region, me:profile.name}));
   };
 
   return (
@@ -4064,11 +4088,7 @@ A SMALL FIRST STEP — propose something tiny to start, such as one introduction
 ${htmlLines}
 <p class="footer">Generated by HaTi BD for ${profile.name||"User"}</p>
 </body></html>`;
-    const w=window.open("","_blank");
-    w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(html,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"],ADD_ATTR:["target"]}):html);
-    w.document.close();
-    w.focus();
-    setTimeout(()=>w.print(),400);
+    printHati(html);
   };
 
   
@@ -4079,7 +4099,7 @@ ${htmlLines}
         <div style={{padding:"18px 22px 14px",borderBottom:"1px solid "+t.border,position:"sticky",top:0,background:t.surface,zIndex:1}}>
           <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}>
             <div style={{width:36,height:36,borderRadius:10,background:t.goldDim,border:"1px solid "+t.gold+"40",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>📄</div>
-            <div style={{flex:1,minWidth:0}}><div style={{fontSize:18,fontWeight:600,color:t.text,letterSpacing:"-0.01em"}}>Document Generator</div><div style={{fontSize:15,color:t.textMuted}}>{item.name} · {item.region}</div></div>
+            <div style={{flex:1,minWidth:0}}><div style={{fontSize:18,fontWeight:600,color:t.text,letterSpacing:"-0.01em",fontFamily:SERIF}}>Write a document</div><div style={{fontSize:15,color:t.textMuted}}>{item.name} · {item.region}</div></div>
             {result&&!loading&&effectiveDocType!=="outreach_email"&&<button onClick={handlePrint} style={{...btn0,display:"flex",alignItems:"center",gap:5,padding:"7px 12px",borderRadius:7,fontSize:15,fontWeight:600,background:t.indigoDim,border:"1px solid "+t.indigo+"40",color:t.indigo,flexShrink:0}}>
               🖨 Print
             </button>}
@@ -4088,7 +4108,7 @@ ${htmlLines}
           {/* Doc type selector */}
           <div style={{display:"flex",gap:5,flexWrap:"wrap",alignItems:"center"}}>
             {visibleTypes.map(d=>(
-              <button key={d.key} onClick={()=>{setDocType(d.key);setResult(null);}} style={{...btn0,padding:"6px 10px",borderRadius:7,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",gap:5,border:"1px solid "+(effectiveDocType===d.key?t.gold+"60":t.border),background:effectiveDocType===d.key?t.goldDim:"transparent",color:effectiveDocType===d.key?t.gold:t.textMuted}}>
+              <button key={d.key} onClick={()=>{setDocType(d.key);setResult(null);}} style={{...btn0,padding:"6px 10px",borderRadius:7,fontSize:15,fontWeight:600,display:"flex",alignItems:"center",gap:5,border:"1px solid "+(effectiveDocType===d.key?"#B9D6C6":t.border),background:effectiveDocType===d.key?"#EAF3EE":"transparent",color:effectiveDocType===d.key?"#1F4D3B":t.textMuted}}>
                 <span style={{fontSize:15}}>{d.icon}</span>{d.label}
               </button>
             ))}
@@ -4110,14 +4130,14 @@ ${htmlLines}
             </div>
           </div>
 
-          <button onClick={generate} disabled={loading} style={{...btn0,width:"100%",padding:"13px",borderRadius:9,fontSize:15,fontWeight:600,color:loading?"#888":PAL.onInk,background:loading?t.input:GR(t.gold,t.amber),border:"1px solid "+(loading?t.border:"transparent"),display:"flex",alignItems:"center",justifyContent:"center",gap:8,marginBottom:14}}>
+          <button onClick={generate} disabled={loading} style={{...btn0,width:"100%",padding:"13px",borderRadius:9,fontSize:15,fontWeight:600,color:loading?"#888":PAL.onInk,background:loading?t.input:"#1D1D1F",border:"1px solid "+(loading?t.border:"transparent"),display:"flex",alignItems:"center",justifyContent:"center",gap:8,marginBottom:14}}>
             {loading?<><Ic.Loader2 size={15} color={t.textMuted}/> Generating {activeDoc.label}…</>:<><Ic.Edit size={14}/> Generate {activeDoc.label}</>}
           </button>
 
           {result&&effectiveDocType==="outreach_email"&&<>
             {/* Email composer — editable To/Cc/Subject/Body with Send */}
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-              <span style={{fontSize:13,fontWeight:500,color:t.gold}}>Outreach email</span>
+              <span style={{fontSize:13,fontWeight:500,color:t.textDim}}>Outreach email</span>
               <div style={{display:"flex",gap:6}}>
                 <button onClick={()=>{const txt="Subject: "+emailSubject+"\n\n"+emailBody;navigator.clipboard.writeText(txt).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000);}).catch(()=>{});}} style={{...btn0,fontSize:15,fontWeight:600,padding:"4px 10px",borderRadius:5,background:copied?t.accentDim:"transparent",border:"1px solid "+(copied?t.accent+"40":t.border),color:copied?t.accent:t.textMuted,display:"flex",alignItems:"center",gap:4}}>
                   <Ic.Copy size={10}/>{copied?"Copied!":"Copy"}
@@ -4142,12 +4162,12 @@ ${htmlLines}
             </div>
             <div style={{background:t.input,border:"1px solid "+t.border,borderRadius:8,padding:"14px 16px",display:"flex",flexDirection:"column",gap:9}}>
               <div>
-                <label style={{fontSize:11,fontWeight:600,letterSpacing:"0.07em",color:t.textDim,display:"block",marginBottom:3}}>TO</label>
+                <label style={{fontSize:13,fontWeight:500,color:t.textDim,display:"block",marginBottom:3}}>To</label>
                 <input type="email" value={emailTo} onChange={e=>setEmailTo(e.target.value)} placeholder="recipient@company.com" style={{width:"100%",padding:"8px 10px",background:t.surface,border:"1px solid "+(emailTo&&!looksLikeEmail(emailTo)?t.coral+"60":t.border),borderRadius:7,color:t.text,fontSize:14,fontFamily:"Geist,sans-serif",fontVariantNumeric:"tabular-nums",boxSizing:"border-box"}}/>
                 {emailTo&&!looksLikeEmail(emailTo)&&<div style={{fontSize:12,color:t.coral,marginTop:3}}>Not a valid email address.</div>}
               </div>
               <div>
-                <label style={{fontSize:11,fontWeight:600,letterSpacing:"0.07em",color:t.textDim,display:"block",marginBottom:3}}>CC <span style={{fontWeight:500,color:t.textDim,letterSpacing:0,textTransform:"none"}}>(optional)</span></label>
+                <label style={{fontSize:13,fontWeight:500,color:t.textDim,display:"block",marginBottom:3}}>Cc <span style={{fontWeight:500,color:t.textDim,letterSpacing:0,textTransform:"none"}}>(optional)</span></label>
                 <input type="email" value={emailCc} onChange={e=>setEmailCc(e.target.value)} placeholder="cc@company.com" style={{width:"100%",padding:"8px 10px",background:t.surface,border:"1px solid "+(emailCc&&!looksLikeEmail(emailCc)?t.coral+"60":t.border),borderRadius:7,color:t.text,fontSize:14,fontFamily:"Geist,sans-serif",fontVariantNumeric:"tabular-nums",boxSizing:"border-box"}}/>
               </div>
               <div>
@@ -4167,7 +4187,7 @@ ${htmlLines}
 
           {result&&effectiveDocType!=="outreach_email"&&<>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-              <span style={{fontSize:12,fontWeight:600,letterSpacing:"0.06em",color:t.gold}}>{activeDoc.label.toUpperCase()}</span>
+              <span style={{fontSize:13,fontWeight:500,color:t.textDim}}>{activeDoc.label}</span>
               <div style={{display:"flex",gap:6}}>
                 <button onClick={copy} style={{...btn0,fontSize:15,fontWeight:600,padding:"4px 10px",borderRadius:5,background:copied?t.accentDim:"transparent",border:"1px solid "+(copied?t.accent+"40":t.border),color:copied?t.accent:t.textMuted,display:"flex",alignItems:"center",gap:4}}>
                   <Ic.Copy size={10}/>{copied?"Copied!":"Copy"}
@@ -4254,7 +4274,7 @@ const ControlTowerModule = ({t, isMobile, saved:savedAll, activityLog, contacts,
   const FW=1100, FH=92, segW=FW/f.stages.length, cy=FH/2, hOf=v=>Math.max(8, v/maxReached*86);
   const funnelPath = f.stages.map((st,i)=>{
     const x=i*segW, a1=hOf(st.reached)/2, b1=(i<f.stages.length-1?hOf(f.stages[i+1].reached):hOf(st.reached))/2, x1=x+segW*.62, x2=x+segW-3;
-    return <path key={st.key} d={"M"+x+" "+(cy-a1)+" L"+x1+" "+(cy-a1)+" C"+(x1+segW*.2)+" "+(cy-a1)+" "+(x2-segW*.2)+" "+(cy-b1)+" "+x2+" "+(cy-b1)+" L"+x2+" "+(cy+b1)+" C"+(x2-segW*.2)+" "+(cy+b1)+" "+(x1+segW*.2)+" "+(cy+a1)+" "+x1+" "+(cy+a1)+" L"+x+" "+(cy+a1)+" Z"} fill={PAL.isLight?STAGE_FILL[st.key]:colorOf(st.key)+"66"}/>;
+    return <path key={st.key} d={"M"+x+" "+(cy-a1)+" L"+x1+" "+(cy-a1)+" C"+(x1+segW*.2)+" "+(cy-a1)+" "+(x2-segW*.2)+" "+(cy-b1)+" "+x2+" "+(cy-b1)+" L"+x2+" "+(cy+b1)+" C"+(x2-segW*.2)+" "+(cy+b1)+" "+(x1+segW*.2)+" "+(cy+a1)+" "+x1+" "+(cy+a1)+" L"+x+" "+(cy+a1)+" Z"} fill={PAL.isLight?(i===f.stages.length-1?"#3A8A62":STAGE_FILL[st.key]):colorOf(st.key)+"66"}/>;
   });
   const leakTo = f.leak ? f.leak.to.key : null;
 
@@ -4478,7 +4498,7 @@ const ControlTowerModule = ({t, isMobile, saved:savedAll, activityLog, contacts,
 };
 
 // ─── MODULE: DOCUMENT VAULT ───────────────────────────────────────────────────
-const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo}) => {
+const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo, meName}) => {
   const [selectedId, setSelectedId] = useState(null);
   const [search, setSearch] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -4528,12 +4548,7 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo})
     if (doc.contentType === "network-intel") {
       try {
         const a = JSON.parse(doc.content||"{}");
-        const wc=w=>w==="hot"?PAL.red:w==="warm"?PAL.amber:PAL.blue;
-        const contacts=(a.keyContacts||[]).map(c=>`<div style="border:1px solid #e5e7eb;border-left:4px solid ${wc(c.warmthLevel)};border-radius:8px;padding:12px 14px;margin-bottom:10px;"><div style="display:flex;justify-content:space-between;margin-bottom:6px;"><strong>${c.name}</strong><span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:${wc(c.warmthLevel)}22;color:${wc(c.warmthLevel)};text-transform:uppercase">${c.warmthLevel}</span></div><div style="font-size:12px;color:#6b7280;margin-bottom:4px;">${c.role}</div><div style="font-size:13px;color:#374151;margin-bottom:4px;"><strong style="color:#4f46e5">Path: </strong>${c.connectionPath}</div><div style="font-size:12px;color:#6b7280">${c.rationale}</div></div>`).join("");
-        const angles=(a.networkAngles||[]).map((x,i)=>`<div style="display:flex;gap:8px;margin-bottom:6px;"><span style="font-weight:700;color:#4f46e5;min-width:16px">${i+1}.</span><span style="font-size:13px;color:#374151">${x}</span></div>`).join("");
-        const icebreakers=(a.icebreakers||[]).map(x=>`<div style="padding:7px 10px;background:#f3f4f6;border-radius:5px;font-size:13px;color:#374151;margin-bottom:5px;border-left:2px solid #818cf8">"${x}"</div>`).join("");
-        const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${doc.title}</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:40px;color:#111;line-height:1.7;}h1{font-size:20px;font-weight:800;margin-bottom:4px;}h2{font-size:14px;font-weight:700;color:#6b7280;letter-spacing:0.06em;text-transform:uppercase;margin:20px 0 8px;}p.meta{font-size:13px;color:#6b7280;margin-bottom:24px;}.summary{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px;font-size:14px;color:#374151;margin-bottom:20px;line-height:1.7;}.approach{background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 14px;font-size:13px;color:#166534;margin-bottom:16px;}.footer{font-size:11px;color:#9ca3af;font-style:italic;text-align:center;margin-top:32px;padding-top:16px;border-top:1px solid #f3f4f6;}</style></head><body><h1>🕸 Warm Intro Paths</h1><p class="meta">Target: <strong>${doc.niTarget||doc.sourceOpportunity||""}</strong> · ${doc.niRegion||""} · ${new Date(doc.savedAt).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})}</p>${a.targetSummary?`<div class="summary">${a.targetSummary}</div>`:""}<h2>Key Contacts</h2>${contacts}${a.recommendedApproach?`<h2>Recommended Approach</h2><div class="approach">${a.recommendedApproach}</div>`:""}${angles?`<h2>Network Angles</h2>${angles}`:""}${icebreakers?`<h2>Conversation Starters</h2>${icebreakers}`:""}${(a.mutualOrgs||[]).filter(Boolean).length>0?`<h2>Shared Organisations</h2><div>${a.mutualOrgs.filter(Boolean).map(o=>`<span style="display:inline-block;padding:3px 10px;background:#ede9fe;color:#4f46e5;border-radius:4px;font-size:12px;margin:0 4px 4px 0">${o}</span>`).join("")}</div>`:""}<p class="footer">Saved in the HaTi BD document vault</p></body></html>`;
-        const w=window.open("","_blank"); w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(html,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"]}):html); w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
+        printHati(warmPrintHtml(a, doc.niTarget||doc.sourceOpportunity||"", {title:doc.title, me:meName}));
       } catch(e) {}
       return;
     }
@@ -4549,11 +4564,7 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo})
     const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${doc.title}</title>
 <style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:40px;color:#111;line-height:1.7;font-size:15px;}h1{font-size:22px;font-weight:700;margin:0 0 6px;}h2{font-size:13px;font-weight:700;letter-spacing:0.06em;color:#6b7280;margin:24px 0 8px;padding-bottom:5px;border-bottom:1px solid #e5e7eb;text-transform:uppercase;}p{margin:0 0 8px;color:#374151;}p.bullet{padding-left:14px;}p.meta{font-size:13px;color:#6b7280;margin-bottom:24px;}.footer{font-size:11px;color:#9ca3af;font-style:italic;text-align:center;margin-top:32px;padding-top:16px;border-top:1px solid #f3f4f6;}</style>
 </head><body><h1>${doc.title}</h1><p class="meta">${doc.sourceOpportunity||""} · ${new Date(doc.savedAt).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})}</p>${htmlLines}<p class="footer">Saved in the HaTi BD document vault</p></body></html>`;
-    const w = window.open("","_blank");
-    w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(html,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"],ADD_ATTR:["target"]}):html);
-    w.document.close();
-    w.focus();
-    setTimeout(()=>w.print(), 400);
+    printHati(html);
   };
 
   const dayOf = (d,long) => d ? new Date(d).toLocaleDateString("en-GB",long?{day:"numeric",month:"long",year:"numeric"}:{day:"numeric",month:"short",year:"numeric"}) : "";
@@ -4620,11 +4631,11 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo})
             )}
           </div>
           {/* Document content */}
-          <div style={sheetOf(t,{flex:1,overflowY:"auto",minHeight:0,padding:"20px 24px 40px",fontSize:14,color:t.text,lineHeight:1.75,marginBottom:isMobile?0:16})}>
+          <div style={sheetOf(t,{flex:1,overflowY:"auto",minHeight:0,padding:"20px 24px 72px",fontSize:14,color:t.text,lineHeight:1.75,marginBottom:isMobile?0:16})}>
             {selected.contentType==="network-intel" ? (()=>{
               let a={};
               try { a=JSON.parse(selected.content||"{}"); } catch(e){}
-              return <WarmAnswer t={t} a={a} company={selected.niTarget||selected.sourceOpportunity} isMobile={isMobile}/>;
+              return <WarmAnswer t={t} a={a} me={meName} company={selected.niTarget||selected.sourceOpportunity} isMobile={isMobile}/>;
             })() : (selected.content||"").split("\n").map((line,i)=>{
               const tr = line.trim();
               if (!tr) return <div key={i} style={{height:10}}/>;
@@ -5011,7 +5022,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
                   const isLast=visible&&visibleCount===1;
                   return (
                     <div key={o.key} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 0",borderTop:i?"1px solid "+t.border:"none"}}>
-                      <span style={{fontSize:17,width:22,textAlign:"center"}}>{o.icon}</span>
+                      <span style={{fontSize:16,width:32,height:32,borderRadius:8,background:"#F5F5F7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{o.icon}</span>
                       <div style={{flex:1,minWidth:0}}>
                         <div style={{fontSize:13.5,fontWeight:500,color:t.text}}>{o.label}</div>
                         <div style={{fontSize:12.5,color:t.textDim,lineHeight:1.4}}>{isLast?"At least one search screen stays on":o.desc}</div>
@@ -5268,12 +5279,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
 
   const handlePrint=()=>{
     if(!analysis||!activeTarget) return;
-    const warmColor2=w=>w==="hot"?PAL.red:w==="warm"?PAL.amber:PAL.blue;
-    const contacts=(analysis.keyContacts||[]).map(c=>`<div style="border:1px solid #e5e7eb;border-left:4px solid ${warmColor2(c.warmthLevel)};border-radius:8px;padding:12px 14px;margin-bottom:10px;"><div style="display:flex;justify-content:space-between;margin-bottom:6px;"><strong style="font-size:14px">${c.name}</strong><span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:${warmColor2(c.warmthLevel)}22;color:${warmColor2(c.warmthLevel)};text-transform:uppercase">${c.warmthLevel}</span></div><div style="font-size:12px;color:#6b7280;margin-bottom:4px;">${c.role}</div><div style="font-size:13px;color:#374151;margin-bottom:4px;"><strong style="color:#4f46e5">Path: </strong>${c.connectionPath}</div><div style="font-size:12px;color:#6b7280;">${c.rationale}</div></div>`).join("");
-    const angles=(analysis.networkAngles||[]).map((a,i)=>`<div style="display:flex;gap:8px;margin-bottom:6px;"><span style="font-weight:700;color:#4f46e5;min-width:16px">${i+1}.</span><span style="font-size:13px;color:#374151">${a}</span></div>`).join("");
-    const icebreakers=(analysis.icebreakers||[]).map(a=>`<div style="padding:7px 10px;background:#f3f4f6;border-radius:5px;font-size:13px;color:#374151;margin-bottom:5px;border-left:2px solid #818cf8">"${a}"</div>`).join("");
-    const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Warm Intro Paths — ${activeTarget.name}</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:40px;color:#111;line-height:1.7;}h1{font-size:20px;font-weight:800;margin-bottom:4px;}h2{font-size:14px;font-weight:700;color:#6b7280;letter-spacing:0.06em;text-transform:uppercase;margin:20px 0 8px;}p.meta{font-size:13px;color:#6b7280;margin-bottom:24px;}.summary{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px;font-size:14px;color:#374151;margin-bottom:20px;line-height:1.7;}.approach{background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 14px;font-size:13px;color:#166534;margin-bottom:16px;}</style></head><body><h1>🕸 Warm Intro Paths</h1><p class="meta">Target: <strong>${activeTarget.name}</strong> · ${activeTarget.region||""} · ${new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})}</p>${analysis.targetSummary?`<div class="summary">${analysis.targetSummary}</div>`:""}<h2>Key Contacts</h2>${contacts}${analysis.recommendedApproach?`<h2>Recommended Approach</h2><div class="approach">${analysis.recommendedApproach}</div>`:""}${angles?`<h2>Network Angles</h2>${angles}`:""}${icebreakers?`<h2>Conversation Starters</h2>${icebreakers}`:""}${(analysis.mutualOrgs||[]).filter(Boolean).length>0?`<h2>Shared Organisations</h2><div>${analysis.mutualOrgs.filter(Boolean).map(o=>`<span style="display:inline-block;padding:3px 10px;background:#ede9fe;color:#4f46e5;border-radius:4px;font-size:12px;margin:0 4px 4px 0">${o}</span>`).join("")}</div>`:""}<p style="font-size:11px;color:#9ca3af;margin-top:32px;font-style:italic;">Generated by HaTi BD for ${profile.name||"User"}</p></body></html>`;
-    const w=window.open("","_blank"); w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(html,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"]}):html); w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
+    printHati(warmPrintHtml(analysis, activeTarget.name, {region:activeTarget.region, me:profile.name}));
   };
 
   const rowOn = PAL.isLight?"#F1F6F3":t.accentDim;
@@ -5391,7 +5397,7 @@ const ActivityLogModal = ({t, item, onSave, onClose}) => {
       <div style={{...popSheet(t,420),padding:22}} onClick={e=>e.stopPropagation()}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
           <div>
-            <div style={{fontSize:17,fontWeight:600,color:t.text,marginBottom:3}}>📋 Log Activity</div>
+            <div style={{fontSize:18,fontWeight:600,fontFamily:SERIF,color:t.text,marginBottom:3}}>Log an activity</div>
             <div style={{fontSize:14,color:t.textMuted,fontWeight:500}}>{item.name}</div>
           </div>
           <button onClick={onClose} style={{background:"none",border:"none",color:t.textDim,cursor:"pointer",fontSize:20,lineHeight:1,padding:4}}>✕</button>
@@ -5417,8 +5423,8 @@ const ActivityLogModal = ({t, item, onSave, onClose}) => {
         <AutoTextarea value={note} onChange={e=>setNote(e.target.value)} placeholder="What happened? Key points from the conversation…" minRows={3} style={{width:"100%",padding:"9px 11px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:7,color:t.text,fontSize:14,fontFamily:"inherit",boxSizing:"border-box",marginBottom:16}}/>
 
         <div style={{display:"flex",gap:8}}>
-          <button onClick={save} style={{...btn0,flex:1,padding:"10px",borderRadius:8,fontSize:15,fontWeight:600,background:"linear-gradient(135deg,"+selectedType.color+","+selectedType.color+"cc)",color:PAL.onInk,border:"none"}}>
-            Save Entry
+          <button onClick={save} style={{...btn0,flex:1,padding:"10px",borderRadius:8,fontSize:15,fontWeight:600,background:"#1D1D1F",color:"#fff",border:"none"}}>
+            Save the activity
           </button>
           <button onClick={onClose} style={{...btn0,padding:"10px 16px",borderRadius:8,fontSize:15,fontWeight:600,background:"transparent",border:"1px solid "+t.border,color:t.textMuted}}>Cancel</button>
         </div>
@@ -5441,10 +5447,11 @@ const ScheduleEventModal = ({t, item, events, onSave, onClose}) => {
   const defaultDate = `${today.getFullYear()}-${pad(today.getMonth()+1)}-${pad(today.getDate())}`;
   const defaultTime = `${pad(today.getHours()+1)}:00`;
 
-  const [actionType, setActionType] = useState("research");
+  const was = item&&item._replace;
+  const [actionType, setActionType] = useState(()=>{const k=was&&({call:"meeting",email:"outreach",follow_up:"follow-up"}[was.actionType]||was.actionType);return ACTION_TYPES.some(a=>a.key===k)?k:"research";});
   const [date, setDate] = useState(defaultDate);
-  const [time, setTime] = useState(defaultTime);
-  const [notes, setNotes] = useState("");
+  const [time, setTime] = useState(was&&String(was.datetime||"").slice(11,16)||defaultTime);
+  const [notes, setNotes] = useState(was?was.notes||"":"");
   const [reminder, setReminder] = useState(true);
 
   const save = () => {
@@ -5467,7 +5474,7 @@ const ScheduleEventModal = ({t, item, events, onSave, onClose}) => {
       completed: false,
       createdAt: new Date().toISOString(),
     };
-    onSave([...events, newEvent]);
+    onSave([...(was?events.filter(ev=>ev.id!==was.id):events), newEvent]);
     if(reminder && typeof Notification !== "undefined" && Notification.permission !== "granted") {
       Notification.requestPermission();
     }
@@ -5482,7 +5489,7 @@ const ScheduleEventModal = ({t, item, events, onSave, onClose}) => {
         {/* Header */}
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
           <div>
-            <div style={{fontSize:17,fontWeight:600,color:t.text,marginBottom:3}}>📆 Schedule Action</div>
+            <div style={{fontSize:18,fontWeight:600,fontFamily:SERIF,color:t.text,marginBottom:3}}>{was?"Move this step":"Schedule a step"}</div>
             <div style={{fontSize:14,color:t.textMuted,fontWeight:500}}>{item.name}</div>
           </div>
           <button onClick={onClose} style={{background:"none",border:"none",color:t.textDim,cursor:"pointer",fontSize:20,lineHeight:1,padding:4}}>✕</button>
@@ -5531,7 +5538,7 @@ const ScheduleEventModal = ({t, item, events, onSave, onClose}) => {
 
         {/* Save button */}
         <button onClick={save} style={{border:"none",width:"100%",padding:"12px",borderRadius:9,fontSize:15,fontWeight:600,color:PAL.onInk,background:GR(PAL.green,PAL.cyan),cursor:"pointer"}}>
-          Save to Calendar →
+          {was?"Move it":"Save to the calendar"}
         </button>
       </div>
     </div>
@@ -5598,7 +5605,7 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
 
 
   // Each kind of action wears one soft tone; past ones go grey.
-  const KIND_TONE = {research:"blue",outreach:"green","follow-up":"amber",meeting:"violet",deadline:"ruby",custom:"gray"};
+  const KIND_TONE = {research:"blue",outreach:"green",email:"green","follow-up":"amber",follow_up:"amber",call:"violet",meeting:"violet",deadline:"ruby",custom:"gray"};
   const kindWord = (k) => statusWord(String(k||"step").replace(/[-_]/g," "));
   const isPastEv = (ev) => { const d=new Date(ev.datetime); return !isNaN(d)&&d<new Date(); };
   const goSource = (ev) => {
@@ -5641,7 +5648,7 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
   const panelEvts = selectedDay ? selectedEvts : next7;
   const panelTitle = selectedDay
     ? `${dayNames[new Date(year,month,selectedDay).getDay()]}, ${monthNames[month]} ${selectedDay}`
-    : "Next 7 days";
+    : (next7.some(ev=>new Date(ev.datetime)<new Date())?"Late, and the next 7 days":"Next 7 days");
 
   return (
     <div style={{paddingBottom:isMobile?16:64}}>
@@ -5649,7 +5656,7 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,flexWrap:"wrap",gap:8}}>
         <div>
           <div style={{fontSize:14,fontWeight:500,color:t.text}}>Your next actions</div>
-          <div style={{fontSize:13,color:t.textDim}}>{events.filter(e=>!e.completed).length} upcoming · {events.filter(e=>e.completed).length} done</div>
+          <div style={{fontSize:13,color:t.textDim}}>{(()=>{const now=new Date();const open=events.filter(e=>!e.completed);const late=open.filter(e=>e.datetime&&new Date(e.datetime)<now).length;return (late?late+" late · ":"")+(open.length-late)+" upcoming · "+events.filter(e=>e.completed).length+" done";})()}</div>
         </div>
         <div style={{display:"flex",gap:8,alignItems:"center"}}>
           {typeof Notification !== "undefined" && Notification.permission==="default"&&<button onClick={requestNotifPerm} style={btnOf(t,"grey")}>Turn on reminders</button>}
@@ -5696,12 +5703,17 @@ const CalendarModule = ({t, isMobile, events, onSaveEvents, saved, onScheduleIte
                   </div>
                   {dayEvts.slice(0,2).map((ev,ei)=>{const tn=ST[past?"gray":(KIND_TONE[ev.actionType]||"gray")]; const tm=(ev.datetime||"").slice(11,16); return (
                     <span key={ei} title={kindWord(ev.actionType)+" · "+ev.cardName} style={{display:"block",marginTop:4,fontSize:11.5,borderRadius:5,padding:"1px 6px",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",background:PAL.isLight?tn.bg:tn.dot+"22",color:PAL.isLight?tn.fg:tn.dot}}>
-                      {tm&&isTod?tm+" ":""}{(ev.notes||"").trim()||kindWord(ev.actionType)}, {String(ev.cardName||"").split(" ")[0]}
+                      {tm&&isTod?tm+" ":""}{String(ev.cardName||"").split(" ")[0]} · {(ev.notes||"").trim()||kindWord(ev.actionType)}
                     </span>);})}
                   {dayEvts.length>2&&<span style={{display:"block",fontSize:11.5,color:t.textDim,marginTop:2}}>+{dayEvts.length-2} more</span>}
                 </div>
               );
             })}
+            {Array.from({length:(7-(firstDay+daysInMonth)%7)%7},(_,i)=>(
+              <div key={"next"+i} style={{minHeight:74,padding:"6px 8px",borderRight:(firstDay+daysInMonth+i)%7<6?"1px solid "+t.border:"none",borderBottom:"1px solid "+t.border,background:PAL.isLight?"#FCFCFD":"transparent"}}>
+                <div style={{fontSize:13,color:PAL.isLight?"#AEAEB2":t.textDim}}>{i+1}</div>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -5757,7 +5769,7 @@ const mapAuthError = (e) => {
   const code = e?.code || "";
   const msg  = e?.message || "Unknown error";
   const map = {
-    "auth/email-already-in-use":   "An account with this email already exists. Switch to Sign In to log in.",
+    "auth/email-already-in-use":   "An account with this email already exists. Switch to Sign in.",
     "auth/invalid-email":          "That email address doesn't look valid.",
     "auth/weak-password":          "Password is too weak — use at least 6 characters.",
     "auth/wrong-password":         "Incorrect password. Try again or use 'Forgot password?'.",
@@ -5902,7 +5914,7 @@ const LoginScreen = ({t, onLogin}) => {
         {/* Logo */}
         <div style={{textAlign:"center",marginBottom:32}}>
           <div style={{width:64,height:64,borderRadius:18,background:GR(t.accent,t.indigo),display:"flex",alignItems:"center",justifyContent:"center",fontSize:32,margin:"0 auto 16px"}}>⚡</div>
-          <div style={{fontSize:28,fontWeight:600,color:t.text,letterSpacing:"-0.03em"}}>HaTi BD</div>
+          <div style={{fontSize:30,fontWeight:600,fontFamily:SERIF,color:t.text,letterSpacing:"-0.01em"}}>HaTi BD</div>
           <div style={{fontSize:15,color:t.textMuted,marginTop:6}}>Find and track pilot customers for HaTi</div>
         </div>
 
@@ -5939,7 +5951,7 @@ const LoginScreen = ({t, onLogin}) => {
           <div style={{display:"flex",background:t.input,borderRadius:8,padding:3,marginBottom:22}}>
             {["login","register"].map(m=>(
               <button key={m} onClick={()=>{setMode(m);setError("");}} style={{...btn0,flex:1,padding:"8px",borderRadius:6,fontSize:15,fontWeight:600,background:mode===m?GR(t.accent,t.indigo):"transparent",color:mode===m?PAL.onInk:t.textMuted,transition:"all 0.2s"}}>
-                {m==="login"?"Sign In":"Create Account"}
+                {m==="login"?"Sign in":"Create an account"}
               </button>
             ))}
           </div>
@@ -5958,7 +5970,7 @@ const LoginScreen = ({t, onLogin}) => {
           {error&&<div style={{padding:"10px 12px",background:t.coralDim,border:"1px solid "+t.coral+"30",borderRadius:7,color:t.coral,fontSize:15,marginBottom:14}}>{error}</div>}
 
           <button onClick={submit} disabled={loading} style={{...btn0,width:"100%",padding:"13px",borderRadius:9,fontSize:15,fontWeight:600,color:PAL.onInk,background:loading?t.textDim:GR(t.accent,t.indigo),border:"none",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
-            {loading?<><Ic.Loader2 size={16} color={PAL.onInk}/> Working…</>:mode==="login"?"Sign In →":"Create Account →"}
+            {loading?<><Ic.Loader2 size={16} color={PAL.onInk}/> Working…</>:mode==="login"?"Sign in":"Create the account"}
           </button>
 
           {/* Divider */}
@@ -6113,7 +6125,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
           {step===0&&<div>
             <div style={{textAlign:"center",marginBottom:24}}>
               <div style={{fontSize:40,marginBottom:10}}>🤝</div>
-              <div style={{fontSize:22,fontWeight:600,color:t.text,marginBottom:6}}>Welcome to HaTi BD</div>
+              <div style={{fontSize:24,fontWeight:600,fontFamily:SERIF,color:t.text,marginBottom:6}}>Welcome to HaTi BD</div>
               <div style={{fontSize:15,color:t.textMuted,lineHeight:1.7}}>This app finds and tracks small and mid-sized companies to pilot HaTi with. Four quick steps to set it up. First, connect an AI — that's what does the searching. Your key stays on this device.</div>
             </div>
             <div style={{marginBottom:14}}>
@@ -6130,13 +6142,13 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
               <input type="password" value={localApiKey} onChange={e=>setLocalApiKey(e.target.value)} placeholder={PROVIDERS[localProvider]?.placeholder||"Your key"} style={{width:"100%",padding:"10px 12px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:8,color:t.text,fontSize:15,fontFamily:"Geist,sans-serif",fontVariantNumeric:"tabular-nums",boxSizing:"border-box"}}/>
               <div style={{marginTop:6,fontSize:15,color:t.textDim}}>You can skip this and add it later in Settings — but nothing will scan until you do.</div>
             </div>
-            <button onClick={()=>setStep(1)} style={{...btn0,width:"100%",padding:"13px",borderRadius:9,fontSize:15,fontWeight:600,color:PAL.onInk,background:GR(t.accent,t.indigo),border:"none"}}>Get Started →</button>
+            <button onClick={()=>setStep(1)} style={{...btn0,width:"100%",padding:"13px",borderRadius:9,fontSize:15,fontWeight:600,color:PAL.onInk,background:GR(t.accent,t.indigo),border:"none"}}>Get started</button>
           </div>}
 
           {/* STEP 1: Country picker */}
           {step===1&&<div style={{display:"flex",flexDirection:"column",height:"100%"}}>
             <div style={{marginBottom:16}}>
-              <div style={{fontSize:20,fontWeight:600,color:t.text,letterSpacing:"-0.02em",marginBottom:4}}>🌍 Where are you hunting?</div>
+              <div style={{fontSize:22,fontWeight:600,fontFamily:SERIF,color:t.text,letterSpacing:"-0.01em",marginBottom:4}}>Where are you hunting?</div>
               <div style={{fontSize:15,color:t.textMuted}}>Sweden and Kenya are already selected as your first pilot markets. Add up to <strong style={{color:t.accent}}>8 countries</strong> in total — you can change these any time. ({selectedCountries.length}/8 selected)</div>
             </div>
             <input value={countrySearch} onChange={e=>setCountrySearch(e.target.value)} placeholder="Search countries…" style={{width:"100%",padding:"8px 12px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:8,color:t.text,fontSize:15,fontFamily:"inherit",marginBottom:12,boxSizing:"border-box"}}/>
@@ -6144,7 +6156,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
               {filteredCountries.map(c=>{
                 const sel=selectedCountries.includes(c.code);
                 const full=selectedCountries.length>=8&&!sel;
-                return <button key={c.code} onClick={()=>!full&&toggleCountry(c.code)} style={{...btn0,padding:"6px 10px",borderRadius:6,fontSize:15,fontWeight:600,border:"1px solid "+(sel?t.accent+"60":t.border),background:sel?"linear-gradient(135deg,"+t.accent+"20,"+t.indigo+"20)":"transparent",color:sel?t.accent:full?t.textDim:t.textMuted,opacity:full?0.4:1,cursor:full?"not-allowed":"pointer",display:"flex",alignItems:"center",gap:4}}>
+                return <button key={c.code} onClick={()=>!full&&toggleCountry(c.code)} style={{...btn0,padding:"6px 10px",borderRadius:6,fontSize:15,fontWeight:600,border:"1px solid "+(sel?t.accent+"60":t.border),background:sel?"#EAF3EE":"transparent",color:sel?"#1F4D3B":full?t.textDim:t.textMuted,opacity:full?0.4:1,cursor:full?"not-allowed":"pointer",display:"flex",alignItems:"center",gap:4}}>
                   <span style={{fontSize:15}}>{c.flag}</span>{c.name}{sel&&<span style={{fontSize:15,color:t.accent}}>✓</span>}
                 </button>;
               })}
@@ -6158,7 +6170,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
           {/* STEP 2: Industry picker */}
           {step===2&&<div style={{display:"flex",flexDirection:"column",height:"100%"}}>
             <div style={{marginBottom:16}}>
-              <div style={{fontSize:20,fontWeight:600,color:t.text,letterSpacing:"-0.02em",marginBottom:4}}>🏢 Which industries?</div>
+              <div style={{fontSize:22,fontWeight:600,fontFamily:SERIF,color:t.text,letterSpacing:"-0.01em",marginBottom:4}}>Which industries?</div>
               <div style={{fontSize:15,color:t.textMuted}}>Industries where companies juggle a lot of contracts — suppliers, customers, leases, licences. Pick up to <strong style={{color:t.indigo}}>10</strong>. ({selectedIndustries.length}/10 selected)</div>
             </div>
             <input value={industrySearch} onChange={e=>setIndustrySearch(e.target.value)} placeholder="Search industries…" style={{width:"100%",padding:"8px 12px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:8,color:t.text,fontSize:15,fontFamily:"inherit",marginBottom:12,boxSizing:"border-box"}}/>
@@ -6180,11 +6192,11 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
           {/* STEP 3: Product profile */}
           {step===3&&(()=>{
             const inS={width:"100%",padding:"9px 11px",background:t.input,border:"1px solid "+t.inputBorder,borderRadius:7,color:t.text,fontSize:15,fontFamily:"inherit",lineHeight:1.6,boxSizing:"border-box",resize:"vertical"};
-            const lbl={fontSize:12,fontWeight:600,letterSpacing:"0.08em",color:t.textDim,display:"block",marginBottom:4,marginTop:12};
+            const lbl={fontSize:13,fontWeight:500,color:t.textDim,display:"block",marginBottom:4,marginTop:12};
             const ready=(product.productSummary||"").trim()&&(product.problemSolved||"").trim();
             return <div>
               <div style={{marginBottom:14}}>
-                <div style={{fontSize:20,fontWeight:600,color:t.text,letterSpacing:"-0.02em",marginBottom:4}}>📦 Tell us about HaTi</div>
+                <div style={{fontSize:22,fontWeight:600,fontFamily:SERIF,color:t.text,letterSpacing:"-0.01em",marginBottom:4}}>Tell us about HaTi</div>
                 <div style={{fontSize:15,color:t.textMuted,lineHeight:1.6}}>This is the important one. The AI can only find companies that need HaTi if it understands what HaTi actually does. Write it the way you'd explain it to a customer.</div>
               </div>
 
@@ -6201,25 +6213,25 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
                 </div>
               </details>
 
-              <label style={lbl}>PRODUCT NAME</label>
+              <label style={lbl}>Product name</label>
               <input value={product.productName||""} onChange={e=>updateProduct("productName",e.target.value)} placeholder="HaTi" style={inS}/>
 
-              <label style={lbl}>WHAT DOES IT DO?</label>
+              <label style={lbl}>What does it do?</label>
               <AutoTextarea value={product.productSummary||""} onChange={e=>updateProduct("productSummary",e.target.value)} minRows={4} placeholder="e.g. HaTi is a contract management tool for small and mid-sized companies. It keeps every contract in one place, tracks renewal and expiry dates, flags risky clauses, and warns you before a deadline is missed." style={inS}/>
 
-              <label style={lbl}>WHAT PROBLEM DOES IT SOLVE?</label>
+              <label style={lbl}>What problem does it solve?</label>
               <AutoTextarea value={product.problemSolved||""} onChange={e=>updateProduct("problemSolved",e.target.value)} minRows={3} placeholder="e.g. Smaller companies keep contracts in email and shared drives. Renewals roll over unnoticed, obligations get missed, and nobody can answer 'what did we actually agree?' without hours of digging." style={inS}/>
 
-              <label style={lbl}>WHAT DOES A PILOT INVOLVE?</label>
+              <label style={lbl}>What does a pilot involve?</label>
               <AutoTextarea value={product.pilotOffer||""} onChange={e=>updateProduct("pilotOffer",e.target.value)} minRows={3} placeholder="e.g. An 8-week pilot. We load up to 100 of their existing contracts, set up renewal alerts, train two people, and review the results together at week 8." style={inS}/>
 
               <div style={{height:1,background:t.border,margin:"18px 0 4px"}}/>
               <div style={{fontSize:14,color:t.textMuted,marginBottom:2}}>And a little about you — used to sign outreach emails and to spot warm introductions.</div>
               <div style={{display:"flex",gap:8}}>
-                <div style={{flex:1}}><label style={lbl}>YOUR NAME</label><input value={product.name||""} onChange={e=>updateProduct("name",e.target.value)} placeholder="Your full name" style={inS}/></div>
-                <div style={{flex:1}}><label style={lbl}>YOUR TITLE</label><input value={product.title||""} onChange={e=>updateProduct("title",e.target.value)} placeholder="e.g. Founder, HaTi" style={inS}/></div>
+                <div style={{flex:1}}><label style={lbl}>Your name</label><input value={product.name||""} onChange={e=>updateProduct("name",e.target.value)} placeholder="Your full name" style={inS}/></div>
+                <div style={{flex:1}}><label style={lbl}>Your title</label><input value={product.title||""} onChange={e=>updateProduct("title",e.target.value)} placeholder="e.g. Founder, HaTi" style={inS}/></div>
               </div>
-              <label style={lbl}>YOUR LOCATION</label>
+              <label style={lbl}>Your location</label>
               <input value={product.location||""} onChange={e=>updateProduct("location",e.target.value)} placeholder="City, Country" style={inS}/>
 
               <div style={{display:"flex",gap:8,marginTop:18}}>
@@ -6877,7 +6889,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
                   <div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",background:status==="running"?sc+"10":status==="done"?sc+"08":"transparent",border:"1px solid "+(status!=="pending"?sc+"30":t.border),borderRadius:8,transition:"all 0.3s"}}>
                     <div style={{width:22,height:22,borderRadius:"50%",background:sc+"20",display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,flexShrink:0}}>{moduleIcons[step.module]||"🔍"}</div>
                     <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:13,fontWeight:600,color:status!=="pending"?sc:t.textMuted}}>{step.module.toUpperCase()}</div>
+                      <div style={{fontSize:13,fontWeight:600,color:status!=="pending"?sc:t.textMuted}}>{statusWord(step.module)}</div>
                       <div style={{fontSize:12,color:t.textDim,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{step.geography} · {(step.sectors||[]).slice(0,2).join(", ")}</div>
                     </div>
                     <div style={{fontSize:10,fontWeight:600,padding:"2px 7px",borderRadius:8,background:status==="done"?sc+"20":status==="running"?sc+"20":"rgba(255,255,255,0.06)",color:status==="done"?PAL.emerald:status==="running"?sc:t.textDim,flexShrink:0}}>
@@ -6900,7 +6912,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
         <div style={{width:28,height:28,borderRadius:"50%",background:GR(moduleColor,t.indigo),display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,flexShrink:0}}>⚡</div>
         <div style={{flex:1,minWidth:0}}>
           <div style={{fontSize:12,fontWeight:600,letterSpacing:"0.05em",color:t.textMuted,marginBottom:6,display:"flex",alignItems:"center",gap:6}}>
-            {moduleIcons[msg.module]} {msg.module.toUpperCase()} — {msg.results.length} found in {msg.geography}
+            {statusWord(msg.module)}: {msg.results.length} found in {msg.geography}
             <span style={{padding:"2px 7px",borderRadius:8,background:mc+"20",color:mc,fontSize:10,fontWeight:600}}>{msg.results.length}</span>
           </div>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
@@ -7037,7 +7049,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
           const lit=starters.find(x=>!STARTER_MOD[x]);
           const rest=starters.filter(x=>x!==lit);
           return (
-          <div style={{position:"relative",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"70%",textAlign:"center",gap:10,padding:"20px 10px"}}>
+          <div style={{position:"relative",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"100%",boxSizing:"border-box",textAlign:"center",gap:10,padding:"20px 10px"}}>
             <Waves id="agent" style={{left:isMobile?-10:-16,right:isMobile?-10:-16,top:isMobile?-10:-14,width:"calc(100% + "+(isMobile?20:32)+"px)",height:190}}/>
             <div style={{position:"relative",width:52,height:52,borderRadius:14,background:PAL.isLight?"#1D1D1F":t.card,display:"flex",alignItems:"center",justifyContent:"center",fontSize:24}}>🤖</div>
             <div style={{position:"relative",fontFamily:SERIF,fontSize:28,fontWeight:400,color:t.text,lineHeight:1.15}}>HaTi Agent</div>
@@ -7828,13 +7840,13 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
           <div style={{flex:1,overflow:"hidden",display:"flex",flexDirection:"column",padding:activeModule==="vibe"?"0":isMobile?"10px 10px":"18px 24px"}}>
           {/* Single-column pages get their own scroll context */}
           {(activeModule==="home"||activeModule==="tower"||activeModule==="settings"||activeModule==="pipeline"||activeModule==="calendar"||activeModule==="vault"||activeModule==="contacts")&&
-            <div key={activeModule} style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:64}}>
-              {activeModule==="home"&&<CommandCenter t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem}/>}
+            <div key={activeModule} style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:88}}>
+              {activeModule==="home"&&<CommandCenter t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem}/>}
               {activeModule==="tower"&&<ControlTowerModule t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
               {activeModule==="pipeline"&&<PipelineModule t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
               {activeModule==="settings"&&<SettingsModule t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
-              {activeModule==="vault"&&<DocumentVaultModule onGo={setActiveModule} t={t} isMobile={isMobile} vault={vault} setVault={setVault} onRegenerate={(sourceItem)=>{setDocGenItem(sourceItem);}}/>}
+              {activeModule==="vault"&&<DocumentVaultModule onGo={setActiveModule} meName={profile.name} t={t} isMobile={isMobile} vault={vault} setVault={setVault} onRegenerate={(sourceItem)=>{setDocGenItem(sourceItem);}}/>}
               {activeModule==="contacts"&&<ContactsModule onGo={setActiveModule} t={t} isMobile={isMobile} contacts={contacts} setContacts={setContacts} activityLog={activityLog} saved={saved} onNavigateToNetwork={(company)=>{setNiFreeSearch(company);setActiveModule("network");}}/>}
             </div>
           }
