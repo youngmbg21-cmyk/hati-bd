@@ -689,9 +689,10 @@ const warmSplit = (cards) => {
   const moved = {};
   const bare = (cards||[]).map(s => {
     if(!s || typeof s!=="object" || !("networkAnalysis" in s || "networkAnalysedAt" in s)) return s;
-    const {networkAnalysis, networkAnalysedAt, ...rest} = s;
     const k = warmKeyOf(s);
-    if(k && networkAnalysis) moved[k] = {analysis:networkAnalysis, at:networkAnalysedAt||null};
+    if(!k) return s;   // nowhere to keep it apart: the answer stays on its card
+    const {networkAnalysis, networkAnalysedAt, ...rest} = s;
+    if(networkAnalysis) moved[k] = {analysis:networkAnalysis, at:networkAnalysedAt||null};
     return rest;
   });
   return {bare, moved};
@@ -7888,18 +7889,24 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
   const savedBareRef=React.useRef(savedBare); savedBareRef.current=savedBare;
   const saved=React.useMemo(()=>warmJoin(savedBare,warm),[savedBare,warm]);
   useEffect(()=>{ storage.set("oos-warm", warm); },[warm]);
-  // Answers the cloud refused to keep apart: the Pipeline then carries them as before, so nothing is lost.
-  const warmCloudRefused=React.useRef(false);
+  // The cloud copy of an answer counts only once it is CONFIRMED there (written, or read back) at least as new
+  // as ours. Until then the Pipeline's cloud document carries that answer as before, so nothing is ever lost.
+  const warmConfirmed=React.useRef({});
+  const warmIsConfirmed=(k,entry)=>{ const c=warmConfirmed.current; return (k in c) && String(c[k]||"")>=String((entry&&entry.at)||""); };
+  const warmConfirm=(all)=>{ for(const k in (all||{})) if(!warmIsConfirmed(k,all[k])) warmConfirmed.current[k]=all[k].at||""; };
+  const warmForCloud=(items)=>warmJoin(items,Object.fromEntries(Object.entries(warmRef.current).filter(([k,e])=>!warmIsConfirmed(k,e))));
   const warmCloudPut=(k,entry)=>{
     if(!window.HatiFirebase||!window.HatiFirebase.isSignedIn()||!window.HatiFirebase.saveWarm) return;
-    window.HatiFirebase.saveWarm(k,entry).catch(e=>{ console.warn("[HaTi BD] Warm answer sync failed:",e); if(!warmCloudRefused.current){ warmCloudRefused.current=true; schedulePipelineSync(savedBareRef.current); } });
+    window.HatiFirebase.saveWarm(k,entry)
+      .then(()=>{ warmConfirm({[k]:entry}); schedulePipelineSync(savedBareRef.current); })   // now the Pipeline may drop it
+      .catch(e=>{ console.warn("[HaTi BD] Warm answer sync failed:",e); schedulePipelineSync(savedBareRef.current); });
   };
   const warmCloudDel=(k)=>{ if(window.HatiFirebase&&window.HatiFirebase.isSignedIn()&&window.HatiFirebase.deleteWarm) window.HatiFirebase.deleteWarm(k).catch(e=>console.warn("[HaTi BD] Warm answer delete failed:",e)); };
   // The ONE writer of the warm store: new or newer answers in, answers of removed cards out.
   const warmApply=(incoming,gone,fromCloud)=>{
     const {store,changed}=warmMerge(warmRef.current,incoming);
     const drop=(gone||[]).filter(k=>k in store);
-    drop.forEach(k=>{ delete store[k]; });
+    drop.forEach(k=>{ delete store[k]; delete warmConfirmed.current[k]; });
     if(!Object.keys(changed).length&&!drop.length) return;
     warmRef.current=store; setWarm(store);
     if(!fromCloud){ for(const k in changed) warmCloudPut(k,changed[k]); }
@@ -8169,17 +8176,23 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
           storage.set("oos-saved", warmSplit(fbPipeline).bare);
           setSaved(fbPipeline);
         }
-      } catch(e) {}
 
-      // ── Warm intro answers: pull, send up what only this computer has, then listen ──
-      try {
+        // ── Warm intro answers: pull, send up what only this computer has, clear out deleted companies' answers, then listen ──
         if (window.HatiFirebase.getWarm) {
-          const fbWarm = await window.HatiFirebase.getWarm();
+          const fbWarm = await window.HatiFirebase.getWarm();   // null = could not read: nothing is confirmed, the Pipeline keeps carrying answers
           if (fbWarm) {
+            warmConfirm(fbWarm);
             warmApply(fbWarm, [], true);
-            for (const k in warmRef.current) if (warmWins(warmRef.current[k], fbWarm[k])) warmCloudPut(k, warmRef.current[k]);
+            if (fbPipeline !== null) {
+              const cards = new Set(warmSplit(fbPipeline).bare.map(warmKeyOf));
+              const orphans = Object.keys({...warmRef.current, ...fbWarm}).filter(k => !cards.has(k));
+              const localOrphans = orphans.filter(k => k in warmRef.current);
+              warmApply({}, localOrphans);   // also deletes their cloud copies
+              orphans.filter(k => (k in fbWarm) && !localOrphans.includes(k)).forEach(warmCloudDel);
+            }
+            for (const k in warmRef.current) if (!warmIsConfirmed(k, warmRef.current[k])) warmCloudPut(k, warmRef.current[k]);
           }
-          unsubWarm = window.HatiFirebase.subscribeWarm((all) => warmApply(all, [], true));
+          unsubWarm = window.HatiFirebase.subscribeWarm((all, onServer) => { warmConfirm(onServer); warmApply(all, [], true); });
         }
       } catch(e) {}
 
@@ -8190,8 +8203,10 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
           if (Date.now() < ignoreFirebaseUntil.current) return;
           // Ignore if nothing changed
           const current = JSON.stringify(storage.get("oos-saved") || []);
-          const incoming = JSON.stringify(warmSplit(fbItems).bare);
-          if (incoming === current) return;
+          const split = warmSplit(fbItems);
+          const incoming = JSON.stringify(split.bare);
+          // An answer a device on older code wrote onto a card is taken in, even when nothing else changed.
+          if (incoming === current) { warmApply(split.moved, []); return; }   // and sent to its own home
           // Apply update from other device
           storage.set("oos-saved", fbItems);
           setSaved(fbItems);
@@ -8223,7 +8238,7 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
       if (!window.HatiFirebase || !window.HatiFirebase.isSignedIn()) return;
       // Block the real-time listener for 5 seconds to prevent echo
       ignoreFirebaseUntil.current = Date.now() + 5000;
-      window.HatiFirebase.syncPipeline(warmCloudRefused.current ? warmJoin(items, warmRef.current) : items).catch(e => {
+      window.HatiFirebase.syncPipeline(warmForCloud(items)).catch(e => {
         console.warn("[HaTi BD] Pipeline sync failed:", e);
         ignoreFirebaseUntil.current = 0; // reset on error so listener works again
       });
@@ -8892,9 +8907,10 @@ const FUNCTIONS_BASE = "https://us-central1-torqueos-51b4d.cloudfunctions.net";
       const user = auth.currentUser;
       if (!user) return () => {};
       return db.collection(`users/${user.uid}/warmIntros`).onSnapshot(snap => {
-        const out = {};
-        snap.forEach(d => { const x = d.data(); if (x && x.key && x.analysis) out[x.key] = { analysis: x.analysis, at: x.at || null }; });
-        callback(out);
+        // onServer: only documents the cloud has accepted (a write still on its way may yet be refused)
+        const out = {}, onServer = {};
+        snap.forEach(d => { const x = d.data(); if (x && x.key && x.analysis) { out[x.key] = { analysis: x.analysis, at: x.at || null }; if (!d.metadata.hasPendingWrites) onServer[x.key] = out[x.key]; } });
+        callback(out, onServer);
       }, err => console.error("Warm answers listener error:", err));
     },
 
