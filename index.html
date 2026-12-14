@@ -730,6 +730,7 @@ const SCAN_RULES = `HARD RULES:
 - If you cannot verify a company exists, leave it out rather than guessing.
 - Every result must include a working sourceUrl pointing at evidence (company website, news article, registry listing, job posting).
 - painSignals must be grounded in something you actually found — not generic statements that could apply to any company.
+- Every result must include "evidence": 1 to 3 items, each {"quote":"the exact words as written on the page","url":"the https link to that page","date":"YYYY-MM-DD the page was published, or empty if not shown"}. Quote the page word for word; never reword it, and never add a quote you did not read.
 - Do not claim a company uses any specific system, has any specific problem, or is running any specific project unless you found evidence of it. Phrase inferences as inferences.
 - Prefer small and mid-sized companies over large enterprises. Large enterprises already have contract software and long buying cycles.`;
 
@@ -1310,9 +1311,10 @@ const extractJSON = (blocks) => {
 };
 
 // ─── SHARED: STREAMING CHATBOT ────────────────────────────────────────────────
-const StreamingChatbot = ({apiKey, provider, systemPrompt, systemPromptBuilder, title, subtitle, icon, contextPills=[], onClose, t, isMobile, openingBrief, persistedMessages, onMessagesChange}) => {
+const StreamingChatbot = ({apiKey, provider, systemPrompt, systemPromptBuilder, title, subtitle, icon, contextPills=[], onClose, t, isMobile, openingBrief, persistedMessages, onMessagesChange, startInput}) => {
   const [msgs, setMsgs] = useState(persistedMessages&&persistedMessages.length>0 ? persistedMessages : [{role:"assistant",content:openingBrief||"Hi! I'm your BD advisor. Ask me anything about the companies in your pipeline, who to chase next, or how to use the app.",id:"w1"}]);
-  const [input, setInput] = useState("");
+  // A button may hand the box a question to send; the person reads it and presses send.
+  const [input, setInput] = useState(startInput||"");
   const [loading, setLoading] = useState(false);
   const [minimised, setMinimised] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -1515,12 +1517,14 @@ const cardTicks = (item, profile, sc) => {
   const hasRange=!!(profile&&profile.icpSizeMax);
   const rawSize=item.employeeCount??item.companySize;
   const known=!!parseInt(String(rawSize||"").replace(/[^0-9]/g,""),10);
-  if(hasRange&&known) out.push(b.size>=100?["Size",1]:["Outside your size range",0]);
+  const sizeN=parseInt(String(rawSize||"").replace(/[^0-9]/g,""),10);
+  const want=profile&&profile.icpSizeMin?" (you want "+profile.icpSizeMin+"–"+profile.icpSizeMax+")":"";
+  if(hasRange&&known) out.push(b.size>=100?["Size, "+sizeN+want,1]:["Size, "+sizeN+", outside your range",0]);
   else if(hasRange) out.push(["Size not known",0]);
   const geos=(profile&&profile.regions||[]).filter(Boolean).length, secs=(profile&&profile.defaultSectors||[]).filter(Boolean).length;
   const geo=b.fit===100||b.fit===82, sec=b.fit===100||b.fit===62;
-  if(geos) out.push(geo?["Country",1]:["Not one of your countries",0]);
-  if(secs) out.push(sec?["Industry",1]:["Not one of your industries",0]);
+  if(geos) out.push(geo?[item.region||"Country",1]:["Not one of your countries",0]);
+  if(secs) out.push(sec?[item.sector||"Industry",1]:["Not one of your industries",0]);
   // A contract signal = a quoted reason that names contract work (one pain word or more); the score's base is 35.
   const quoted=[...(item.painSignals||[]),...(item.fitReasons||[]),...(item.needReasons||[])].filter(Boolean).length>0;
   out.push(quoted&&b.pain>=42?["Contract signal",1]:["No contract signal yet",0]);
@@ -1528,7 +1532,52 @@ const cardTicks = (item, profile, sc) => {
   out.push(item.decisionMakerName||item.contactName?["Buyer: "+who.join(", "),1]:["Buyer not found yet",0]);
   return out;
 };
-const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteChange,savedMode,moduleColor,onResearch,profile,apiKey,provider,onOpenTax,onOpenNetwork,onOpenDocs,onNavigateToSource,onRemoveResult,onSchedule,onLogActivity,activityLog,top}) => {
+// ─── PROOF ON EVERY ROW ─────────────────────────────────────────────────────
+// A company's name made comparable: "Nordvik Logistik AB" and "Nordvik Logistik" are one company.
+const leadName = (n) => String(n||"").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/\b(ab|ltd|limited|inc|plc|llc|gmbh|oy|asa|bv|nv|co|company|group)\b\.?/g," ").replace(/[^a-z0-9]+/g," ").trim();
+const leadKeyOf = (item) => leadName(item&&item.name)+"|"+leadName(item&&item.region);
+// The words a scan read, each with its page and day. Only a quote with a real web link counts.
+const evidenceOf = (item) => {
+  const ev=(Array.isArray(item&&item.evidence)?item.evidence:[]).map(e=>({quote:String(e&&e.quote||"").trim().replace(/^["“”']+|["“”']+$/g,""),url:safeUrl(e&&e.url),date:String(e&&e.date||"").trim()})).filter(e=>e.quote&&e.url).slice(0,3);
+  if(ev.length) return ev;
+  const q=[...(item.painSignals||[]),...(item.fitReasons||[]),...(item.needReasons||[])].filter(Boolean)[0]||item.whyNow||"";
+  return q?[{quote:String(q),url:safeUrl(item.sourceUrl),date:item.postedDate||"",older:true}]:[];
+};
+const hasSource = (item) => !!safeUrl(item&&item.sourceUrl) || (Array.isArray(item&&item.evidence)&&item.evidence.some(e=>e&&safeUrl(e.url)));
+// Every scan's results pass here: a company with no web link behind it is left out, and how many is kept to be said.
+const keepSourced = (list, pre) => { const all=Array.isArray(list)?list:[]; const kept=all.filter(hasSource); storage.set(pre+"-dropped",all.length-kept.length); return kept; };
+// Is this company already in the Pipeline? Matched by its name, whichever search found it.
+const pipelineMatch = (item, saved) => { const n=leadName(item&&item.name); return n?(saved||[]).find(s=>leadName(s.name)===n)||null:null; };
+// Found again: the Pipeline card keeps the new pages read (never twice), nothing else changes.
+const foldFoundAgain = (results, setSaved) => setSaved(prev=>{
+  let moved=false;
+  const next=prev.map(s=>{
+    const n=leadName(s.name); const hits=results.filter(r=>leadName(r.name)===n); if(!n||!hits.length) return s;
+    const have=new Set(evidenceOf(s).map(e=>e.url));
+    const add=hits.flatMap(evidenceOf).filter(e=>e.url&&!e.older&&!have.has(e.url)&&(have.add(e.url),true));
+    if(!add.length) return s; moved=true;
+    const own=Array.isArray(s.evidence)?s.evidence:[];
+    return {...s,evidence:[...own,...add.map(e=>({quote:e.quote,url:e.url,date:e.date}))].slice(-6)};
+  });
+  return moved?next:prev;
+});
+// Companies the person skipped for good, by name and country; shared by every search.
+const skippedRead = () => { const v=storage.get("oos-skipped"); return Array.isArray(v)?v:[]; };
+const useSkipped = () => {
+  const [list,setList]=useState(skippedRead);
+  const put=fn=>setList(p=>{const n=fn(p); storage.set("oos-skipped",n); return n;});
+  return [list, item=>put(p=>p.includes(leadKeyOf(item))?p:[...p,leadKeyOf(item)]), item=>put(p=>p.filter(k=>k!==leadKeyOf(item)))];
+};
+// The day a quote was published, said plainly: "9 Dec 2026".
+const evDay = (d) => { if(!d) return ""; const x=new Date(d); return isNaN(x)?"":x.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}); };
+// "Last scan today 09:12 · 3 found · 2 dropped, no source · 2 skipped before, hidden"
+const FoundLine = ({t, lastScanned, found, pre, hidden, showing, onToggle}) => {
+  const base=scanSourceLine(lastScanned, found);
+  const dropped=Number(storage.get(pre+"-dropped"))||0;
+  if(!base&&!hidden) return null;
+  return <>{base}{base&&dropped>0&&<span style={{color:t.text}}> · {dropped} dropped, no source</span>}{hidden>0&&<>{base?" · ":""}<button onClick={onToggle} style={{...btnOf(t,"link"),fontSize:12.5}}>{showing?"Hide the "+hidden+" skipped":hidden+" skipped before, hidden"}</button></>}</>;
+};
+const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteChange,savedMode,moduleColor,onResearch,profile,apiKey,provider,onOpenTax,onOpenNetwork,onOpenDocs,onNavigateToSource,onRemoveResult,onSchedule,onLogActivity,activityLog,top,inPipeline,onOpenPipeline,skipped,onSkip,onUnskip}) => {
   const [expanded,setExpanded]=useState(false);
   const [editingNote,setEditingNote]=useState(false);
   const [noteVal,setNoteVal]=useState(item.notes||"");
@@ -1557,8 +1606,15 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
   const staff=item.employeeCount||item.companySize;
   const money=cardMoneyPhrase(item);
   const meta=[where,staff?staff+" staff":null,money].filter(Boolean).join(" · ");
-  const quote=[...(item.painSignals||[]),...(item.fitReasons||[]),...(item.needReasons||[])].filter(Boolean)[0]||item.whyNow||"";
-  const srcLine=[item.sourceName||cardDomain(item.sourceUrl),cardDay(item.postedDate||item.scannedAt||item.savedAt)].filter(Boolean).join(" · ");
+  const facts=evidenceOf(item);
+  // A quote's foot: the page it was read on (a link) and the day it was published.
+  const factFoot=(e)=>{
+    const dom=cardDomain(e.url)||(e.older?item.sourceName:"");
+    const day=e.older?cardDay(item.postedDate||item.scannedAt||item.savedAt):evDay(e.date);
+    return <div style={{color:t.textDim,fontSize:12.5,marginTop:1}}>{dom&&(e.url?<a href={e.url} target="_blank" rel="noopener noreferrer" onClick={ev=>ev.stopPropagation()} style={{color:t.accentInk||t.accent,textDecoration:"none"}}>{dom} ↗</a>:dom)}{dom&&day?" · ":""}{day}</div>;
+  };
+  const buyerMissing=!(item.decisionMakerName||item.contactName);
+  const stageLabel=inPipeline?((KANBAN_STAGES.find(k=>k.key===stageOf(inPipeline))||{}).label||"Identified"):"";
   const stop=fn=>e=>{e.stopPropagation();fn&&fn();};
   const lk=btnOf(t,"link"), lq=btnOf(t,"quiet");
 
@@ -1569,25 +1625,31 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
         <div style={{minWidth:0}}>
           <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
             <span onClick={savedMode&&onNavigateToSource?e=>{e.stopPropagation();onNavigateToSource(item);}:undefined} style={{fontWeight:500,fontSize:15.5,color:t.text,cursor:savedMode&&onNavigateToSource?"pointer":"inherit",textDecoration:savedMode&&onNavigateToSource?"underline":"none",textUnderlineOffset:3,textDecorationColor:t.border,minWidth:0,overflowWrap:"anywhere"}}>{item.name}</span>
-            {item.status&&<Badge tone={STATUS_TONE[item.status]||"gray"}>{statusWord(item.status)}</Badge>}
+            {item.status&&!inPipeline&&<Badge tone={STATUS_TONE[item.status]||"gray"}>{statusWord(item.status)}</Badge>}
+            {inPipeline&&<Badge tone="violet">Already in your Pipeline · {stageLabel}</Badge>}
+            {skipped&&!savedMode&&<Badge tone="gray">Skipped before</Badge>}
           </div>
-          {meta&&<div style={{color:t.textDim,fontSize:13,marginTop:2}}>{meta}</div>}
-          {quote&&<div style={{color:t.textMuted,fontSize:13.5,marginTop:6,lineHeight:1.5}}>“{quote}”</div>}
-          {srcLine&&<div style={{color:t.textDim,fontSize:12.5,marginTop:1}}>{srcLine}</div>}
-          {ticks.length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:7}}>
+          {inPipeline&&<div style={{color:t.textDim,fontSize:13,marginTop:2}}>Found again. Nothing new was added; the new source is kept on its card.</div>}
+          {!inPipeline&&meta&&<div style={{color:t.textDim,fontSize:13,marginTop:2}}>{meta}</div>}
+          {!inPipeline&&facts.map((e,i)=><div key={i} style={{marginTop:i?8:6}}><div style={{color:t.textMuted,fontSize:13.5,lineHeight:1.5}}>“{e.quote}”</div>{factFoot(e)}</div>)}
+          {!inPipeline&&ticks.length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:7}}>
             {ticks.map(([w,ok],i)=><span key={i} style={{fontSize:12,borderRadius:6,padding:"1px 7px",whiteSpace:"nowrap",background:ok?ST.green.bg:ST.amber.bg,color:ok?ST.green.fg:ST.amber.fg}}>{ok?"✓":"○"} {w}</span>)}
           </div>}
           <div style={{display:"flex",gap:14,alignItems:"center",flexWrap:"wrap",marginTop:9}}>
+            {inPipeline&&!savedMode?<button onClick={stop(()=>onOpenPipeline&&onOpenPipeline(inPipeline))} style={lk}>Open in Pipeline</button>:<>
             {!savedMode&&(isSaved
               ?<span style={{fontSize:13.5,color:t.textDim,whiteSpace:"nowrap"}}>✓ In Pipeline</span>
               :<button onClick={stop(()=>onSave(item))} style={lk}>Save to Pipeline</button>)}
             {savedMode&&onSchedule&&<button onClick={stop(()=>onSchedule(item))} style={lk}>{cardScheduleCount>0?"Scheduled · "+cardScheduleCount:"Schedule"}</button>}
+            {buyerMissing&&onResearch&&<button onClick={stop(()=>onResearch({...item,_ask:"Who at "+item.name+" would decide on buying contract software? Give their name, role and the page where you read it."}))} style={lk}>Find the buyer</button>}
             <button onClick={stop(()=>onOpenNetwork&&onOpenNetwork(item))} style={lk}>Warm intro</button>
             <button onClick={stop(()=>onOpenDocs&&onOpenDocs(item))} style={lk}>Docs</button>
-            {safeUrl(item.sourceUrl)&&<a href={safeUrl(item.sourceUrl)} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()} style={lk}>Source</a>}
             {savedMode
               ?(onRemove&&<button onClick={stop(()=>onRemove(item.id))} style={lq}>Remove</button>)
-              :(onRemoveResult&&<button onClick={stop(()=>onRemoveResult(item.id))} style={lq}>Remove</button>)}
+              :skipped
+                ?(onUnskip&&<button onClick={stop(()=>onUnskip(item))} style={lq}>Bring back</button>)
+                :onSkip?<button onClick={stop(()=>onSkip(item))} style={lq}>Skip, don't show again</button>
+                :(onRemoveResult&&<button onClick={stop(()=>onRemoveResult(item.id))} style={lq}>Remove</button>)}</>}
           </div>
         </div>
         <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:6}}>
@@ -1751,7 +1813,7 @@ const ScanLog = ({log,onClear,t}) => (
 );
 
 // ─── MODULE: PILOT FINDER (finds SMEs that fit the ideal customer) ────────────
-const BoardScoutModule = ({t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const BoardScoutModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   boardResults,setBoardResults,
   bsLoading,setBsLoading,bsScanLog,setBsScanLog,bsLastScanned,setBsLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("bs-tab"); return (t==="board"||t==="saved")?t:"board"; });
@@ -1806,7 +1868,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
       const blocks = await callLLM(provider,apiKey,[{role:"user",content:boardPrompt}],useSearch,sys,"PROSPECTS",(m)=>setScanLog(p=>[...p,m]));
       const aiResults = extractJSON(blocks);
       const now=new Date().toISOString();
-      const br=aiResults.map((v,i)=>({...v,id:"b-"+Date.now()+"-"+i,moduleTag:"Prospect",scannedAt:now}));
+      const br=keepSourced(aiResults.map((v,i)=>({...v,id:"b-"+Date.now()+"-"+i,moduleTag:"Prospect",scannedAt:now})),"bs");foldFoundAgain(br,setSaved);
       setBoardResults(br);storage.set("bs-results",br);
       setScanLog(p=>[...p,"✓ "+br.length+" companies found"]);
       storage.set("bs-last-scanned",now);setBsLastScanned(now);
@@ -1816,7 +1878,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
   },[apiKey,provider,selectedCountryNames,selectedSectors,profile]);
 
   const saveOpp=(item)=>{
-    if(saved.some(s=>s.name===item.name&&s.region===item.region)) return;
+    if(pipelineMatch(item,saved)) return;
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"board"}]);
     setBoardResults(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("bs-results",r);return r;});
   };
@@ -1828,9 +1890,13 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setBoardResults(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
 
   const bsSaved=saved.filter(s=>s.source==="board");
-  const currentItems=tab==="board"?boardResults.filter(i=>statusFilter==="ALL"||i.status===statusFilter):bsSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
+  const [skipped,skipIt,unskipIt]=useSkipped(); const [showSkipped,setShowSkipped]=useState(false);
+  const isSkipped=i=>skipped.includes(leadKeyOf(i));
+  const boardResultsShown=boardResults.filter(i=>showSkipped||!isSkipped(i));
+  const hiddenN=boardResults.filter(isSkipped).length;
+  const currentItems=tab==="board"?boardResultsShown.filter(i=>statusFilter==="ALL"||i.status===statusFilter):bsSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
 
-  const finderAll=tab==="saved"?bsSaved:boardResults;
+  const finderAll=tab==="saved"?bsSaved:boardResultsShown;
   const topId=(()=>{ if(!profile||currentItems.length<2) return null; let b=null,bs=-1; for(const i of currentItems){const v=scoreOpportunity(i,profile).total; if(v>bs){bs=v;b=i.id;}} return b; })();
   return (
     <FinderLayout t={t} isMobile={isMobile}
@@ -1843,17 +1909,17 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
           </div>
       </CfgSheet>}>
         <ProfileNudge profile={profile} t={t}/>
-        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"board",label:"Found",count:boardResults.length},{key:"saved",label:"Saved",count:bsSaved.length}]} tab={tab} setTab={setTab} statuses={["PURSUE","WATCH","PASS"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?scanSourceLine(bsLastScanned,boardResults.length):null}/>
+        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"board",label:"Found",count:boardResultsShown.length},{key:"saved",label:"Saved",count:bsSaved.length}]} tab={tab} setTab={setTab} statuses={["PURSUE","WATCH","PASS"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?<FoundLine t={t} lastScanned={bsLastScanned} found={boardResults.length} pre="bs" hidden={hiddenN} showing={showSkipped} onToggle={()=>setShowSkipped(v=>!v)}/>:null}/>
         <div style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:64}}>
           {currentItems.length===0&&!loading&&<FinderEmpty t={t} title={tab==="saved"?"Nothing saved yet":"Find your first pilot targets"} text={tab==="saved"?"Save a company from the Found tab and it will appear here.":"Pick your countries and industries on the left, then press Run scan."}/>}
-          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={saved.some(s=>s.name===item.name&&s.region===item.region)} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
+          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={!!pipelineMatch(item,saved)} inPipeline={tab!=="saved"?pipelineMatch(item,saved):null} onOpenPipeline={onOpenPipeline} skipped={tab!=="saved"&&isSkipped(item)} onSkip={skipIt} onUnskip={unskipIt} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
         </div>
     </FinderLayout>
   );
 };
 
 // ─── MODULE: PARTNERS & CHANNELS (organisations that can refer SMEs in bulk) ──
-const VentureScoutModule = ({t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const VentureScoutModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   ventures,setVentures,ideas,setIdeas,
   vsLoading,setVsLoading,vsScanLog,setVsScanLog,vsLastScanned,setVsLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("vs-tab"); return t||"ventures"; });
@@ -1910,7 +1976,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:partnerPrompt}],useSearch,sys,"PARTNERS",(m)=>setScanLog(p=>[...p,m]));
       const results=extractJSON(blocks);
       const now=new Date().toISOString();
-      const vr=results.map((v,i)=>({...v,id:"v-"+Date.now()+"-"+i,moduleTag:v.partnerType||"Partner",scannedAt:now}));
+      const vr=keepSourced(results.map((v,i)=>({...v,id:"v-"+Date.now()+"-"+i,moduleTag:v.partnerType||"Partner",scannedAt:now})),"vs");foldFoundAgain(vr,setSaved);
       setVentures(vr);storage.set("vs-results",vr);
       setScanLog(p=>[...p,"✓ "+vr.length+" potential partners"]);
       storage.set("vs-last-scanned",now);setVsLastScanned(now);
@@ -1920,7 +1986,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
   },[apiKey,provider,selectedCountryNames,selectedSectors,profile]);
 
   const saveOpp=(item)=>{
-    if(saved.some(s=>s.name===item.name&&s.region===item.region)) return;
+    if(pipelineMatch(item,saved)) return;
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"venture"}]);
     setVentures(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("vs-results",r);return r;});
     setIdeas(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("vs-idea-results",r);return r;});
@@ -1934,9 +2000,13 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setVentures(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
 
   const vsSaved=saved.filter(s=>s.source==="venture");
-  const currentItems=tab==="saved"?vsSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter):ventures.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
+  const [skipped,skipIt,unskipIt]=useSkipped(); const [showSkipped,setShowSkipped]=useState(false);
+  const isSkipped=i=>skipped.includes(leadKeyOf(i));
+  const venturesShown=ventures.filter(i=>showSkipped||!isSkipped(i));
+  const hiddenN=ventures.filter(isSkipped).length;
+  const currentItems=tab==="saved"?vsSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter):venturesShown.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
 
-  const finderAll=tab==="saved"?vsSaved:ventures;
+  const finderAll=tab==="saved"?vsSaved:venturesShown;
   const topId=(()=>{ if(!profile||currentItems.length<2) return null; let b=null,bs=-1; for(const i of currentItems){const v=scoreOpportunity(i,profile).total; if(v>bs){bs=v;b=i.id;}} return b; })();
   return (
     <FinderLayout t={t} isMobile={isMobile}
@@ -1947,10 +2017,10 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
           <div style={{marginTop:8}}><CategorySectorPicker selected={sectors} onChange={setSectors} max={5} color={moduleColor} t={t} allMode={allSectors} onToggleAll={()=>{setAllSectors(!allSectors);setSectors([])}}/></div>
       </CfgSheet>}>
         <ProfileNudge profile={profile} t={t}/>
-        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"ventures",label:"Partners",count:ventures.length},{key:"saved",label:"Saved",count:vsSaved.length}]} tab={tab} setTab={setTab} statuses={["PURSUE","WATCH","PASS"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?scanSourceLine(vsLastScanned,ventures.length):null}/>
+        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"ventures",label:"Partners",count:venturesShown.length},{key:"saved",label:"Saved",count:vsSaved.length}]} tab={tab} setTab={setTab} statuses={["PURSUE","WATCH","PASS"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?<FoundLine t={t} lastScanned={vsLastScanned} found={ventures.length} pre="vs" hidden={hiddenN} showing={showSkipped} onToggle={()=>setShowSkipped(v=>!v)}/>:null}/>
         <div style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:64}}>
           {currentItems.length===0&&!loading&&<FinderEmpty t={t} title={"Find people who can introduce you in bulk"} text={"Law firms, accountants, chambers of commerce and accelerators already have the trust of hundreds of SMEs. One good partner beats fifty cold emails."}/>}
-          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={saved.some(s=>s.name===item.name&&s.region===item.region)} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
+          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={!!pipelineMatch(item,saved)} inPipeline={tab!=="saved"?pipelineMatch(item,saved):null} onOpenPipeline={onOpenPipeline} skipped={tab!=="saved"&&isSkipped(item)} onSkip={skipIt} onUnskip={unskipIt} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
         </div>
     </FinderLayout>
   );
@@ -1960,7 +2030,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
 const EXEC_FUNCTIONS = ["Legal & Compliance","Operations","Finance","Procurement","Commercial","General Management","HR & People","Risk","IT & Systems"];
 const EXEC_SCOPES = [{key:"country",label:"Country"},{key:"regional",label:"Regional"},{key:"divisional",label:"Divisional"},{key:"group",label:"Group / Global"}];
 
-const ExecSearchModule = ({t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const ExecSearchModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   esResults,setEsResults,esLoading,setEsLoading,esScanLog,setEsScanLog,esLastScanned,setEsLastScanned}) => {
   const [tab,setTab]=useState(()=>storage.get("es-tab")||"roles");
   const [countries,setCountries]=useState(()=>storage.get("es-countries")||(profile.regions||[]).map(n=>ALL_COUNTRIES_FLAT.find(c=>c.name===n)?.code).filter(Boolean)||[]);
@@ -2022,7 +2092,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
       const blocks = await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"BUYERS",(m)=>setScanLog(p=>[...p,m]));
       const aiResults = extractJSON(blocks);
       const now = new Date().toISOString();
-      const merged = aiResults.map((v,i)=>({...v,id:"es-"+Date.now()+"-"+i,moduleTag:v.decisionMakerRole||v.probableRole||"Buyer",scannedAt:now}));
+      const merged = keepSourced(aiResults.map((v,i)=>({...v,id:"es-"+Date.now()+"-"+i,moduleTag:v.decisionMakerRole||v.probableRole||"Buyer",scannedAt:now})),"es");foldFoundAgain(merged,setSaved);
       setEsResults(merged);
       storage.set("es-results",merged);
       storage.set("es-last-scanned",now);
@@ -2033,7 +2103,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
   },[apiKey,provider,selectedCountryNames,selectedSectors,execFunction,minPackage,scope,profile,countries.length]);
 
   const saveOpp=(item)=>{
-    if(saved.some(s=>s.name===item.name&&s.region===item.region)) return;
+    if(pipelineMatch(item,saved)) return;
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"exec"}]);
     setEsResults(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("es-results",r);return r;});
   };
@@ -2043,9 +2113,13 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setEsResults(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
 
   const esSaved=saved.filter(s=>s.source==="exec");
-  const currentItems=tab==="roles"?esResults.filter(i=>statusFilter==="ALL"||i.status===statusFilter):esSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
+  const [skipped,skipIt,unskipIt]=useSkipped(); const [showSkipped,setShowSkipped]=useState(false);
+  const isSkipped=i=>skipped.includes(leadKeyOf(i));
+  const esResultsShown=esResults.filter(i=>showSkipped||!isSkipped(i));
+  const hiddenN=esResults.filter(isSkipped).length;
+  const currentItems=tab==="roles"?esResultsShown.filter(i=>statusFilter==="ALL"||i.status===statusFilter):esSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
 
-  const finderAll=tab==="saved"?esSaved:esResults;
+  const finderAll=tab==="saved"?esSaved:esResultsShown;
   const topId=(()=>{ if(!profile||currentItems.length<2) return null; let b=null,bs=-1; for(const i of currentItems){const v=scoreOpportunity(i,profile).total; if(v>bs){bs=v;b=i.id;}} return b; })();
   return (
     <FinderLayout t={t} isMobile={isMobile}
@@ -2078,17 +2152,17 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
           <div style={{marginTop:8}}><CategorySectorPicker selected={sectors} onChange={setSectors} max={5} color={moduleColor} t={t} allMode={allSectors} onToggleAll={()=>{setAllSectors(!allSectors);setSectors([])}}/></div>
       </CfgSheet>}>
         <ProfileNudge profile={profile} t={t}/>
-        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"roles",label:"Buyers",count:esResults.length},{key:"saved",label:"Saved",count:esSaved.length}]} tab={tab} setTab={setTab} statuses={["HOT","WARM","COLD"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?scanSourceLine(esLastScanned,esResults.length):null}/>
+        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"roles",label:"Buyers",count:esResultsShown.length},{key:"saved",label:"Saved",count:esSaved.length}]} tab={tab} setTab={setTab} statuses={["HOT","WARM","COLD"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?<FoundLine t={t} lastScanned={esLastScanned} found={esResults.length} pre="es" hidden={hiddenN} showing={showSkipped} onToggle={()=>setShowSkipped(v=>!v)}/>:null}/>
         <div style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:64}}>
           {currentItems.length===0&&!loading&&<FinderEmpty t={t} title={"Find the person who can say yes"} text={"Companies don't buy — people do. This works out who owns the contract problem at each company, how to open the conversation with them, and who is likely to block it."}/>}
-          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={saved.some(s=>s.name===item.name&&s.region===item.region)} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
+          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={!!pipelineMatch(item,saved)} inPipeline={tab!=="saved"?pipelineMatch(item,saved):null} onOpenPipeline={onOpenPipeline} skipped={tab!=="saved"&&isSkipped(item)} onSkip={skipIt} onUnskip={unskipIt} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
         </div>
     </FinderLayout>
   );
 };
 
 // ─── MODULE: PAIN SIGNALS (companies showing contract pain right now) ─────────
-const SideHustleModule = ({t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const SideHustleModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   hustles,setHustles,shLoading,setShLoading,shScanLog,setShScanLog,shLastScanned,setShLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("sh-tab"); return t||"hustles"; });
   const [countries,setCountries]=useState(()=>storage.get("sh-countries")||(profile.regions||[]).map(n=>ALL_COUNTRIES_FLAT.find(c=>c.name===n)?.code).filter(Boolean)||[]);
@@ -2148,7 +2222,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"SIGNALS",(m)=>setScanLog(p=>[...p,m]));
       const results=extractJSON(blocks);
       const now=new Date().toISOString();
-      const hr=results.map((v,i)=>({...v,id:"sh-"+Date.now()+"-"+i,moduleTag:v.signalType||"Signal",scannedAt:now}));
+      const hr=keepSourced(results.map((v,i)=>({...v,id:"sh-"+Date.now()+"-"+i,moduleTag:v.signalType||"Signal",scannedAt:now})),"sh");foldFoundAgain(hr,setSaved);
       setHustles(hr);storage.set("sh-results",hr);storage.set("sh-last-scanned",now);setShLastScanned(now);
       setScanLog(p=>[...p,"✓ "+hr.length+" companies with live signals"]);
     } catch(e){ setScanLog(p=>[...p,"✗ "+e.message]); }
@@ -2156,7 +2230,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
   },[apiKey,provider,selectedCountryNames,selectedSectors,minAnnualValue,profile]);
 
   const saveOpp=(item)=>{
-    if(saved.some(s=>s.name===item.name&&s.region===item.region)) return;
+    if(pipelineMatch(item,saved)) return;
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"hustle"}]);
     setHustles(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("sh-results",r);return r;});
   };
@@ -2166,9 +2240,13 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setHustles(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
 
   const shSaved=saved.filter(s=>s.source==="hustle");
-  const currentItems=tab==="hustles"?hustles.filter(i=>statusFilter==="ALL"||i.status===statusFilter):shSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
+  const [skipped,skipIt,unskipIt]=useSkipped(); const [showSkipped,setShowSkipped]=useState(false);
+  const isSkipped=i=>skipped.includes(leadKeyOf(i));
+  const hustlesShown=hustles.filter(i=>showSkipped||!isSkipped(i));
+  const hiddenN=hustles.filter(isSkipped).length;
+  const currentItems=tab==="hustles"?hustlesShown.filter(i=>statusFilter==="ALL"||i.status===statusFilter):shSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
 
-  const finderAll=tab==="saved"?shSaved:hustles;
+  const finderAll=tab==="saved"?shSaved:hustlesShown;
   const topId=(()=>{ if(!profile||currentItems.length<2) return null; let b=null,bs=-1; for(const i of currentItems){const v=scoreOpportunity(i,profile).total; if(v>bs){bs=v;b=i.id;}} return b; })();
   return (
     <FinderLayout t={t} isMobile={isMobile}
@@ -2184,17 +2262,17 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
           <div style={{marginTop:8}}><CategorySectorPicker selected={sectors} onChange={setSectors} max={5} color={moduleColor} t={t} allMode={allSectors} onToggleAll={()=>{setAllSectors(!allSectors);setSectors([])}}/></div>
       </CfgSheet>}>
         <ProfileNudge profile={profile} t={t}/>
-        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"hustles",label:"Live Signals",count:hustles.length},{key:"saved",label:"Saved",count:shSaved.length}]} tab={tab} setTab={setTab} statuses={["HOT","WARM","COLD"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?scanSourceLine(shLastScanned,hustles.length):null}/>
+        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"hustles",label:"Live Signals",count:hustlesShown.length},{key:"saved",label:"Saved",count:shSaved.length}]} tab={tab} setTab={setTab} statuses={["HOT","WARM","COLD"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?<FoundLine t={t} lastScanned={shLastScanned} found={hustles.length} pre="sh" hidden={hiddenN} showing={showSkipped} onToggle={()=>setShowSkipped(v=>!v)}/>:null}/>
         <div style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:64}}>
           {currentItems.length===0&&!loading&&<FinderEmpty t={t} title={"Catch companies while it hurts"} text={"This finds companies showing live signs of contract trouble — hiring a contracts manager, a new compliance deadline, a merger, rapid growth. Far warmer than a cold list."}/>}
-          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={saved.some(s=>s.name===item.name&&s.region===item.region)} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
+          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={!!pipelineMatch(item,saved)} inPipeline={tab!=="saved"?pipelineMatch(item,saved):null} onOpenPipeline={onOpenPipeline} skipped={tab!=="saved"&&isSkipped(item)} onSkip={skipIt} onUnskip={unskipIt} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
         </div>
     </FinderLayout>
   );
 };
 
 // ─── MODULE: ICP SCAN (define the ideal customer, then hunt for matches) ──────
-const DealMonitorModule = ({t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const DealMonitorModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   deals,setDeals,dmLoading,setDmLoading,dmScanLog,setDmScanLog,dmLastScanned,setDmLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("dm-tab"); return t||"deals"; });
   const [statusFilter,setStatusFilter]=useState("ALL");
@@ -2251,7 +2329,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"ICP",(m)=>setScanLog(p=>[...p,m]));
       const results=extractJSON(blocks);
       const now=new Date().toISOString();
-      const dr=results.map((v,i)=>({...v,id:"dm-"+Date.now()+"-"+i,moduleTag:"ICP Match",scannedAt:now}));
+      const dr=keepSourced(results.map((v,i)=>({...v,id:"dm-"+Date.now()+"-"+i,moduleTag:"ICP Match",scannedAt:now})),"dm");foldFoundAgain(dr,setSaved);
       setDeals(dr);storage.set("dm-results",dr);storage.set("dm-last-scanned",now);setDmLastScanned(now);
       setScanLog(p=>[...p,"✓ "+dr.length+" companies matched"]);
     } catch(e){ setScanLog(p=>[...p,"✗ "+e.message]); }
@@ -2259,7 +2337,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
   },[apiKey,provider,thesis,thesisComplete,profile]);
 
   const saveOpp=(item)=>{
-    if(saved.some(s=>s.name===item.name&&s.region===item.region)) return;
+    if(pipelineMatch(item,saved)) return;
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"deal"}]);
     setDeals(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("dm-results",r);return r;});
   };
@@ -2269,12 +2347,16 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setDeals(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
 
   const dmSaved=saved.filter(s=>s.source==="deal");
-  const currentItems=tab==="deals"?deals.filter(i=>statusFilter==="ALL"||i.status===statusFilter):dmSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
+  const [skipped,skipIt,unskipIt]=useSkipped(); const [showSkipped,setShowSkipped]=useState(false);
+  const isSkipped=i=>skipped.includes(leadKeyOf(i));
+  const dealsShown=deals.filter(i=>showSkipped||!isSkipped(i));
+  const hiddenN=deals.filter(isSkipped).length;
+  const currentItems=tab==="deals"?dealsShown.filter(i=>statusFilter==="ALL"||i.status===statusFilter):dmSaved.filter(i=>statusFilter==="ALL"||i.status===statusFilter);
 
   const toggleGeo=(g)=>setThesis(p=>({...p,geographies:p.geographies.includes(g)?p.geographies.filter(x=>x!==g):[...p.geographies,g]}));
   const toggleSec=(s)=>setThesis(p=>({...p,sectors:p.sectors.includes(s)?p.sectors.filter(x=>x!==s):[...p.sectors,s]}));
 
-  const finderAll=tab==="saved"?dmSaved:deals;
+  const finderAll=tab==="saved"?dmSaved:dealsShown;
   const topId=(()=>{ if(!profile||currentItems.length<2) return null; let b=null,bs=-1; for(const i of currentItems){const v=scoreOpportunity(i,profile).total; if(v>bs){bs=v;b=i.id;}} return b; })();
   return (
     <FinderLayout t={t} isMobile={isMobile}
@@ -2320,10 +2402,10 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
 
       </CfgSheet>}>
         <ProfileNudge profile={profile} t={t}/>
-        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"deals",label:"Matches",count:deals.length},{key:"saved",label:"Saved",count:dmSaved.length}]} tab={tab} setTab={setTab} statuses={["PURSUE","WATCH","PASS"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?scanSourceLine(dmLastScanned,deals.length):null}/>
+        <FinderBar t={t} isMobile={isMobile} tabs={[{key:"deals",label:"Matches",count:dealsShown.length},{key:"saved",label:"Saved",count:dmSaved.length}]} tab={tab} setTab={setTab} statuses={["PURSUE","WATCH","PASS"]} items={finderAll} statusFilter={statusFilter} setStatusFilter={setStatusFilter} source={tab!=="saved"?<FoundLine t={t} lastScanned={dmLastScanned} found={deals.length} pre="dm" hidden={hiddenN} showing={showSkipped} onToggle={()=>setShowSkipped(v=>!v)}/>:null}/>
         <div style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:64}}>
           {currentItems.length===0&&!loading&&<FinderEmpty t={t} title={thesisComplete?"Ready to search":"Describe your perfect customer"} text={thesisComplete?"This is the deepest search in the app. It works strictly to the profile on the left and rules out anything on your disqualify list.":"Fill in the panel on the left — country, industry, company size, what makes a great fit, and what to rule out. The more specific you are, the better the results."}/>}
-          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={saved.some(s=>s.name===item.name&&s.region===item.region)} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
+          {currentItems.map(item=><OpportunityCard key={item.id} item={item} t={t} onSave={saveOpp} isSaved={!!pipelineMatch(item,saved)} inPipeline={tab!=="saved"?pipelineMatch(item,saved):null} onOpenPipeline={onOpenPipeline} skipped={tab!=="saved"&&isSkipped(item)} onSkip={skipIt} onUnskip={unskipIt} onRemove={removeOpp} onRemoveResult={removeResult} onStatusChange={changeStatus} onNoteChange={updateNote} savedMode={tab==="saved"} moduleColor={moduleColor} onResearch={onOpenChat} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={onOpenTax} onOpenNetwork={onOpenNetwork} onOpenDocs={onOpenDocs} onSchedule={onSchedule} onLogActivity={onLogActivity} activityLog={activityLog} top={topId===item.id}/>)}
         </div>
     </FinderLayout>
   );
@@ -6777,7 +6859,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
     let added = 0;
     setSaved(prev => {
       const newItems = allFound.flatMap(r => r.results).filter(item =>
-        !prev.some(s => s.name===item.name && s.region===item.region)
+        !pipelineMatch(item,prev)
       ).map(item => ({...item, savedAt:new Date().toISOString(), notes:""}));
       added = newItems.length;
       return [...prev, ...newItems];
@@ -6919,7 +7001,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
             {msg.results.map(item => {
               const {total} = scoreOpportunity(item, profile);
               const scoreColor = total>=80?PAL.emerald:total>=65?PAL.amber:total>=50?PAL.indigo:PAL.red;
-              const isSaved = saved.some(s=>s.name===item.name&&s.region===item.region);
+              const isSaved = !!pipelineMatch(item,saved);
               return (
                 <div key={item.id} style={{background:t.surface,border:"1px solid "+t.border,borderRadius:10,padding:"10px 12px",transition:"border-color 0.15s",cursor:"default"}}
                   onMouseEnter={e=>e.currentTarget.style.borderColor=mc+"50"}
@@ -6968,7 +7050,7 @@ Be direct and specific. Reference the actual companies found and what HaTi does 
           <button onClick={()=>{
             let added=0;
             setSaved(prev=>{
-              const items=msg.allFound.flatMap(r=>r.results).filter(item=>!prev.some(s=>s.name===item.name&&s.region===item.region)).map(item=>({...item,savedAt:new Date().toISOString(),notes:""}));
+              const items=msg.allFound.flatMap(r=>r.results).filter(item=>!pipelineMatch(item,prev)).map(item=>({...item,savedAt:new Date().toISOString(),notes:""}));
               added=items.length;
               return [...prev,...items];
             });
@@ -7851,11 +7933,11 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
             </div>
           }
           {/* Two-column pages manage their own scroll per panel */}
-          {activeModule==="board"&&<BoardScoutModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} boardResults={boardResults} setBoardResults={setBoardResults} bsLoading={bsLoading} setBsLoading={setBsLoading} bsScanLog={bsScanLog} setBsScanLog={setBsScanLog} bsLastScanned={bsLastScanned} setBsLastScanned={setBsLastScanned}/>}
-          {activeModule==="venture"&&<VentureScoutModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} ventures={ventures} setVentures={setVentures} ideas={ideas} setIdeas={setIdeas} vsLoading={vsLoading} setVsLoading={setVsLoading} vsScanLog={vsScanLog} setVsScanLog={setVsScanLog} vsLastScanned={vsLastScanned} setVsLastScanned={setVsLastScanned}/>}
-          {activeModule==="hustle"&&<SideHustleModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hustles={hustles} setHustles={setHustles} shLoading={shLoading} setShLoading={setShLoading} shScanLog={shScanLog} setShScanLog={setShScanLog} shLastScanned={shLastScanned} setShLastScanned={setShLastScanned}/>}
-          {activeModule==="exec"&&<ExecSearchModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} esResults={esResults} setEsResults={setEsResults} esLoading={esLoading} setEsLoading={setEsLoading} esScanLog={esScanLog} setEsScanLog={setEsScanLog} esLastScanned={esLastScanned} setEsLastScanned={setEsLastScanned}/>}
-          {activeModule==="deal"&&<DealMonitorModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
+          {activeModule==="board"&&<BoardScoutModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} boardResults={boardResults} setBoardResults={setBoardResults} bsLoading={bsLoading} setBsLoading={setBsLoading} bsScanLog={bsScanLog} setBsScanLog={setBsScanLog} bsLastScanned={bsLastScanned} setBsLastScanned={setBsLastScanned}/>}
+          {activeModule==="venture"&&<VentureScoutModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} ventures={ventures} setVentures={setVentures} ideas={ideas} setIdeas={setIdeas} vsLoading={vsLoading} setVsLoading={setVsLoading} vsScanLog={vsScanLog} setVsScanLog={setVsScanLog} vsLastScanned={vsLastScanned} setVsLastScanned={setVsLastScanned}/>}
+          {activeModule==="hustle"&&<SideHustleModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hustles={hustles} setHustles={setHustles} shLoading={shLoading} setShLoading={setShLoading} shScanLog={shScanLog} setShScanLog={setShScanLog} shLastScanned={shLastScanned} setShLastScanned={setShLastScanned}/>}
+          {activeModule==="exec"&&<ExecSearchModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} esResults={esResults} setEsResults={setEsResults} esLoading={esLoading} setEsLoading={setEsLoading} esScanLog={esScanLog} setEsScanLog={setEsScanLog} esLastScanned={esLastScanned} setEsLastScanned={setEsLastScanned}/>}
+          {activeModule==="deal"&&<DealMonitorModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
           {/* HaTi Agent tab — full page agent */}
           {activeModule==="vibe"&&<VibeAgentModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} vaMessages={vaMessages} setVaMessages={setVaMessages} vaScanLog={vaScanLog} setVaScanLog={setVaScanLog} vaInput={vaInput} setVaInput={setVaInput} vaLoading={vaLoading} setVaLoading={setVaLoading} setActiveModule={setActiveModule} hiddenModules={hiddenModules}/>}
           {activeModule==="network"&&<NetworkModulePage onOpenDocs={setDocGenItem} t={t} profile={profile} apiKey={apiKey} provider={provider} isMobile={isMobile} saved={saved} onOpenChat={openChat} niLoading={niLoading} setNiLoading={setNiLoading} niAnalysis={niAnalysis} setNiAnalysis={setNiAnalysis} niError={niError} setNiError={setNiError} niTarget={niTarget} setNiTarget={setNiTarget} niFreeSearch={niFreeSearch} setNiFreeSearch={setNiFreeSearch} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
@@ -7894,6 +7976,8 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
 
       {/* Strategy Room / Chatbot */}
       {chatContext&&<StreamingChatbot
+        key={(chatContext.id||chatContext.name||"")+"|"+(chatContext._ask||"")}
+        startInput={chatContext._ask||""}
         apiKey={apiKey} provider={provider}
         systemPromptBuilder={buildChatSystemPrompt}
         title={chatContext.name||"AI Advisor"}
