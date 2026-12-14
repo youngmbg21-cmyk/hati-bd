@@ -1209,7 +1209,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
     let msgs = [...messages]; let turns=0;
     while(turns<6) {
       turns++;
-      const body = {model:prov.model,max_tokens:6000,messages:msgs};
+      const body = {model:prov.model,max_tokens:12000,messages:msgs};
       if(prov.thinking) body.thinking=prov.thinking;
       if(systemPrompt) body.system=systemPrompt;
       if(tools?.length) body.tools=tools;
@@ -1229,6 +1229,13 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
         msgs=[...msgs,{role:"assistant",content:data.content},{role:"user",content:toolUses.map(b=>({type:"tool_result",tool_use_id:b.id,content:"Search done for: "+JSON.stringify(b.input)}))}];
         continue;
       }
+      if(data.stop_reason==="pause_turn") {
+        // A long web search paused: send its work back unchanged and let it carry on.
+        msgs=[...msgs,{role:"assistant",content:data.content}];
+        onLog && onLog("["+label+"] Still searching…");
+        continue;
+      }
+      if(data.stop_reason==="max_tokens") onLog && onLog("["+label+"] The answer was cut short at its length limit.");
       break;
     }
   } else if(provider==="openai") {
@@ -7015,6 +7022,13 @@ Recent conversation:
 ${recentCtx}
 
 Return ONLY: {"action":"scan"} or {"action":"chat"}`;
+      // The key goes only to its own provider: ChatGPT and Gemini keys are never sent to Anthropic.
+      if(provider!=="claude"){
+        const out=await callLLM(provider,apiKey,[{role:"user",content:userMsg}],[],routerSys,"Router");
+        const txt=(out||[]).map(b=>b.text||"").join("").trim();
+        const m=txt.match(/\{[^}]*\}/);
+        try { return (m&&JSON.parse(m[0]).action)||"scan"; } catch { return "scan"; }
+      }
       const res = await fetch("https://api.anthropic.com/v1/messages",{
         method:"POST",
         headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
