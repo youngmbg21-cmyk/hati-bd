@@ -40,3 +40,9 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 - Fixed: locked menu items and Home's "Start a search" cards did nothing when pressed and said why only on hover, without naming what was missing. A press now opens Settings on the first missing item; the hover names every missing item.
 - Fixed (Deep Check): the HaTi Agent's router sent a ChatGPT or Gemini key to Anthropic whenever a message was unclear (refused, so chat replies never came). The router now asks the chosen provider with its own key.
 - Fixed (Deep Check): a long web search that paused part-way ended the scan with half an answer; it now carries on. Answers have twice the room, and a cut-short answer is said in the log.
+
+## Warm Intros kept nothing (14 Dec 2026)
+- Fixed: on the Warm Intros page, pressing a Pipeline company always asked the AI again (paid, and a wait) and the answer was lost on leaving. The answer is now kept on the company's Pipeline card — the same place the card's pop-up already kept it — and shown at once with the day it was found; only "Look again" or a typed search asks again.
+- Fixed: pressing another company while one was still loading could draw the first company's answer under the second's name. Only the newest request now draws; the earlier answer is still kept on its own card.
+- Fixed: the card pop-up saved a search for a different typed target onto this card. Now it keeps only answers about the card's own company.
+- Changed: the page's "Save analysis" button (it saves a copy to the Document Vault) now reads "Save to Vault", as on Home.

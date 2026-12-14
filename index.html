@@ -3973,6 +3973,7 @@ const WarmAnswer = ({t, a, me, company, onSaveContact, isMobile}) => {
   );
 };
 
+const niRun = {n:0};
 const NetworkIntelligencePanel = ({item,profile,apiKey,provider,t,onClose,onSaveAnalysis,onSaveToVault,onSaveContact}) => {
   const [analysis,setAnalysis]=useState(item.networkAnalysis||null);
   const [loading,setLoading]=useState(false);
@@ -4028,7 +4029,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
       if(i===-1||j===-1) throw new Error("No JSON returned");
       const parsed = stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
       setAnalysis(parsed);
-      if(onSaveAnalysis) onSaveAnalysis(item.id||item.name, parsed);
+      if(onSaveAnalysis && leadName(target)===leadName(item.name)) onSaveAnalysis(item.id||item.name, parsed);
     } catch(e){setError("Analysis failed: "+e.message);}
     setLoading(false);
   };
@@ -5610,7 +5611,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
 
 // ─── NETWORK MODULE PAGE ─────────────────────────────────────────────────────
 const NetworkModulePage = ({t,profile,apiKey,provider,isMobile,saved,onOpenChat,
-  niLoading,setNiLoading,niAnalysis,setNiAnalysis,niError,setNiError,niTarget,setNiTarget,niFreeSearch,setNiFreeSearch,onSaveToVault,onSaveContact,onOpenDocs}) => {
+  niLoading,setNiLoading,niAnalysis,setNiAnalysis,niError,setNiError,niTarget,setNiTarget,niFreeSearch,setNiFreeSearch,onSaveAnalysis,onSaveToVault,onSaveContact,onOpenDocs}) => {
   const freeSearch=niFreeSearch; const setFreeSearch=setNiFreeSearch;
   const activeTarget=niTarget; const setActiveTarget=setNiTarget;
   const analysis=niAnalysis; const setAnalysis=setNiAnalysis;
@@ -5618,8 +5619,16 @@ const NetworkModulePage = ({t,profile,apiKey,provider,isMobile,saved,onOpenChat,
   const error=niError; const setError=setNiError;
   const [savedToVault,setSavedToVault]=useState(false);
 
+  // The Pipeline card this target is, if any: its kept answer is shown instead of asking again.
+  const cardOf=(item)=>item?((item.id&&saved.find(s=>s.id===item.id))||pipelineMatch(item,saved)):null;
+  const openTarget=(item)=>{
+    const card=cardOf(item);
+    if(card&&card.networkAnalysis){ niRun.n++; setLoading(false); setActiveTarget(card); setAnalysis(card.networkAnalysis); setError(null); return; }
+    runAnalysis(card||item);
+  };
   const runAnalysis=async(item)=>{
     if(!apiKey){setError("No API key configured. Add your key in Settings.");return;}
+    const run=++niRun.n;
     setActiveTarget(item);setAnalysis(null);setError(null);setLoading(true);
     const strategy = NETWORK_STRATEGIES[item.source] || NETWORK_STRATEGIES.default;
     const sourceLabel = {board:"Pilot Finder",hustle:"Pain Signal",exec:"Decision Maker",venture:"Partner",deal:"ICP Match"}[item.source]||"Prospect";
@@ -5658,9 +5667,12 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
       const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
       const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
       if(i===-1||j===-1) throw new Error("No JSON returned");
-      setAnalysis(stripCiteTags(JSON.parse(cleaned.substring(i,j+1))));
-    } catch(e){setError("Analysis failed: "+e.message);}
-    setLoading(false);
+      const got=stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
+      const card=cardOf(item);
+      if(card&&onSaveAnalysis) onSaveAnalysis(card.id||card.name, got);   // kept, even if the reader moved on
+      if(run===niRun.n) setAnalysis(got);
+    } catch(e){ if(run===niRun.n) setError("Analysis failed: "+e.message); }
+    if(run===niRun.n) setLoading(false);
   };
 
   const launchSearch=()=>{
@@ -5691,7 +5703,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
           <div style={sheetOf(t,{padding:0,overflow:"hidden"})}>
             {saved.map((item,i)=>{
               const isActive=activeTarget&&activeTarget.name===item.name;
-              return <button key={item.id||i} onClick={()=>runAnalysis(item)} title={"Find warm paths into "+item.name} style={{...btn0,display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:isActive?rowOn:"transparent",borderTop:i?"1px solid "+t.border:"none",textAlign:"left",width:"100%"}}>
+              return <button key={item.id||i} onClick={()=>openTarget(item)} title={(item.networkAnalysis?"Show the warm paths found into ":"Find warm paths into ")+item.name} style={{...btn0,display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:isActive?rowOn:"transparent",borderTop:i?"1px solid "+t.border:"none",textAlign:"left",width:"100%"}}>
                 <Mono name={item.name} sm/>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:13.5,fontWeight:500,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}</div>
@@ -5713,7 +5725,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
           {activeTarget&&<div style={{display:"flex",alignItems:"flex-start",gap:10,flexWrap:"wrap",marginBottom:loading||error?12:4}}>
             <div style={{flex:1,minWidth:200}}>
               <div style={{fontFamily:SERIF,fontSize:24,color:t.text,lineHeight:1.2}}>Warm paths into {activeTarget.name}</div>
-              <div style={{fontSize:12.5,color:t.textDim,marginTop:4}}>{loading?"Looking…":analysis?((analysis.keyContacts||[]).length+" route"+((analysis.keyContacts||[]).length===1?"":"s")+" found · from your professional background"):(error?"Not found":"")}</div>
+              <div style={{fontSize:12.5,color:t.textDim,marginTop:4}}>{loading?"Looking…":analysis?((analysis.keyContacts||[]).length+" route"+((analysis.keyContacts||[]).length===1?"":"s")+" found · from your professional background"+(((c)=>c&&c.networkAnalysis===analysis&&c.networkAnalysedAt?" · found "+new Date(c.networkAnalysedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"")(cardOf(activeTarget)))):(error?"Not found":"")}</div>
             </div>
             {analysis&&!loading&&<>
               {onSaveToVault&&<button onClick={()=>{
@@ -5729,7 +5741,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
                 });
                 setSavedToVault(true);
                 setTimeout(()=>setSavedToVault(false),2500);
-              }} style={btnOf(t,"grey")}>{savedToVault?"✓ Saved":"Save analysis"}</button>}
+              }} style={btnOf(t,"grey")}>{savedToVault?"✓ Saved":"Save to Vault"}</button>}
               {onOpenDocs&&<button onClick={()=>onOpenDocs(activeTarget)} style={btnOf(t,"black")}>Write the intro ask</button>}
             </>}
           </div>}
@@ -7742,6 +7754,8 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
       return next;
     });
   }, [schedulePipelineSync]);
+  // A warm-intro answer lives on its Pipeline card (one home): the Warm Intros page and the card pop-up both read and write it here.
+  const saveWarm = React.useCallback((id,analysis)=>{ setSaved(p=>p.map(s=>(s.id===id||(!s.id&&s.name===id))?{...s,networkAnalysis:analysis,networkAnalysedAt:new Date().toISOString()}:s)); },[setSaved]);
   const [chatContext,setChatContext]=useState(null);
   const [chatBrief,setChatBrief]=useState(null);
   const [chatMessages,setChatMessages]=useState(()=>storage.get("oos-chat-messages")||[{role:"assistant",content:"Hi! I'm your BD advisor. Ask me anything about the companies in your pipeline, who to chase next, or how to use the app.",id:"w1"}]);
@@ -8425,7 +8439,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
           {activeModule==="deal"&&<DealMonitorModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
           {/* HaTi Agent tab — full page agent */}
           {activeModule==="vibe"&&<VibeAgentModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} vaMessages={vaMessages} setVaMessages={setVaMessages} vaScanLog={vaScanLog} setVaScanLog={setVaScanLog} vaInput={vaInput} setVaInput={setVaInput} vaLoading={vaLoading} setVaLoading={setVaLoading} setActiveModule={setActiveModule} hiddenModules={hiddenModules}/>}
-          {activeModule==="network"&&<NetworkModulePage onOpenDocs={setDocGenItem} t={t} profile={profile} apiKey={apiKey} provider={provider} isMobile={isMobile} saved={saved} onOpenChat={openChat} niLoading={niLoading} setNiLoading={setNiLoading} niAnalysis={niAnalysis} setNiAnalysis={setNiAnalysis} niError={niError} setNiError={setNiError} niTarget={niTarget} setNiTarget={setNiTarget} niFreeSearch={niFreeSearch} setNiFreeSearch={setNiFreeSearch} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
+          {activeModule==="network"&&<NetworkModulePage onOpenDocs={setDocGenItem} t={t} profile={profile} apiKey={apiKey} provider={provider} isMobile={isMobile} saved={saved} onOpenChat={openChat} niLoading={niLoading} setNiLoading={setNiLoading} niAnalysis={niAnalysis} setNiAnalysis={setNiAnalysis} niError={niError} setNiError={setNiError} niTarget={niTarget} setNiTarget={setNiTarget} niFreeSearch={niFreeSearch} setNiFreeSearch={setNiFreeSearch} onSaveAnalysis={saveWarm} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
           </div>
         </div>
       </div>
@@ -8435,7 +8449,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
       {lostItem&&<LostModal t={t} item={lostItem} log={activityLog} onRemove={r=>lostDone(lostItem,r)} onClose={()=>setLostItem(null)}/>}
       {activityLogItem&&<ActivityLogModal t={t} item={activityLogItem} onSave={saveActivityEntry} onClose={()=>setActivityLogItem(null)}/>}
       {taxPanelItem&&<TaxOptimiserPanel item={taxPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setTaxPanelItem(null)}/>}
-      {networkPanelItem&&<NetworkIntelligencePanel item={networkPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setNetworkPanelItem(null)} onSaveAnalysis={(id,analysis)=>{setSaved(p=>p.map(s=>(s.id===id||s.name===id)?{...s,networkAnalysis:analysis,networkAnalysedAt:new Date().toISOString()}:s));}} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
+      {networkPanelItem&&<NetworkIntelligencePanel item={networkPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setNetworkPanelItem(null)} onSaveAnalysis={saveWarm} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
       {docGenItem&&<DocumentGenerator item={docGenItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setDocGenItem(null)} onSaveToVault={saveToVault}/>}
 
       {/* Floating chat button — hidden on the HaTi Agent tab */}
