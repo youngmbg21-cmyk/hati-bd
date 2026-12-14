@@ -574,7 +574,7 @@ const scoreOpportunity = (item, profile, weights) => {
   if(item.decisionMakerName||item.contactName) reach += 30;  // you have a named person
   if(item.decisionMakerRole||item.probableRole) reach += 12;  // you know the right role
   if(item.contactInfo||item.contactEmail) reach += 15;        // you have a way in
-  if(item.networkAnalysis) reach += 15;                       // a warm path has been mapped
+  if(item.networkAnalysis&&(item.networkAnalysis.keyContacts||[]).length) reach += 15;                       // a warm path has been mapped
   if(item.sourceUrl) reach += 5;                              // at least a traceable source
   scores.reach = Math.min(100, reach);
 
@@ -1202,7 +1202,7 @@ const parseCount = (msg) => {
 // ─── SHARED: AI CALL ──────────────────────────────────────────────────────────
 const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, onLog) => {
   const prov = PROVIDERS[provider];
-  let allText = [];
+  let allText = [], cut = false;
   onLog && onLog("["+label+"] Calling "+prov.name+"...");
 
   if(provider==="claude") {
@@ -1235,7 +1235,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
         onLog && onLog("["+label+"] Still searching…");
         continue;
       }
-      if(data.stop_reason==="max_tokens") onLog && onLog("["+label+"] The answer was cut short at its length limit.");
+      if(data.stop_reason==="max_tokens") cut=true;
       break;
     }
   } else if(provider==="openai") {
@@ -1245,6 +1245,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
     const data=await res.json();
     const t=(data.choices&&data.choices[0]&&data.choices[0].message)?data.choices[0].message.content||"":"";
     if(t) allText=[{type:"text",text:t}];
+    if(data.choices&&data.choices[0]&&data.choices[0].finish_reason==="length") cut=true;
   } else if(provider==="gemini") {
     const gMsgs=messages.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:typeof m.content==="string"?m.content:m.content.map(c=>c.text||"").join("\n")}]}));
     if(systemPrompt&&gMsgs.length) gMsgs[0].parts[0].text=systemPrompt+"\n\n"+gMsgs[0].parts[0].text;
@@ -1253,8 +1254,66 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
     const data=await res.json();
     const parts=((data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts)||[]).filter(p=>p.text);
     if(parts.length) allText=parts.map(p=>({type:"text",text:p.text}));
+    if(data.candidates&&data.candidates[0]&&data.candidates[0].finishReason==="MAX_TOKENS") cut=true;
   }
+  // A cut-short answer says so: its readers must not ask the AI to "finish" it (that invents the rest).
+  if(cut){ allText.cut=true; onLog && onLog("["+label+"] The answer was cut short at its length limit."); }
   return allText;
+};
+
+// ─── SHARED: READ A JSON ANSWER, REPAIR SMALL SLIPS ───────────────────────────
+// The AI sometimes writes a value with stray backslashes (\"cold\") or a trailing comma.
+// These readers try the answer as written, then the usual repairs; nothing is invented.
+const jsonRepairs = (slice) => [
+  slice,
+  slice.replace(/,\s*([}\]])/g,"$1"),
+  // Narrow first: only a whole value written as \"…\" right after a colon or in a list.
+  slice.replace(/([:\[,]\s*)\\"([^"\\]*)\\"(?=\s*[,}\]])/g,'$1"$2"').replace(/,\s*([}\]])/g,"$1"),
+  slice.replace(/\\"/g,"\"").replace(/,\s*([}\]])/g,"$1"),
+];
+const jsonTry = (slice) => { for(const v of jsonRepairs(slice)){ try { return {ok:true,v:JSON.parse(v)}; } catch(e){} } return {ok:false}; };
+// An unreadable answer carries a mark, so a screen can offer its own way forward (never "check the key").
+const unreadable = (msg) => { const e=new Error(msg); e.unreadable=true; return e; };
+const readJSONObject = (text) => {
+  const cleaned=String(text||"").replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
+  const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
+  if(i===-1||j<=i) throw unreadable("the AI sent no data back");
+  const r=jsonTry(cleaned.substring(i,j+1));
+  if(r.ok&&r.v&&typeof r.v==="object"&&!Array.isArray(r.v)) return r.v;
+  throw unreadable("the AI\u2019s answer was not readable");
+};
+const blocksText = (blocks) => (blocks||[]).map(b=>b.text||"").join("");
+// Ask the AI ONCE more to resend its own answer as clean JSON (no search). Never for a cut-short
+// answer: asking it to "fix" a missing ending makes it invent one.
+const askForCleanJSON = async (provider, apiKey, text, shape, label) => {
+  try {
+    return blocksText(await callLLM(provider,apiKey,[{role:"user",content:"Your answer below was meant to be "+shape+" but it is not valid JSON. Return the SAME content as valid JSON of the same shape. Do not add, drop or change any facts. Output only the JSON.\n\n"+String(text)}],[],"You are a JSON API. Return only raw JSON, no markdown.",(label||"JSON")+" retry",null));
+  } catch(e){ throw new Error("the AI\u2019s answer was not readable, and asking it again failed ("+e.message+")"); }
+};
+const CUT_SHORT_MSG = "the AI\u2019s answer was cut short before it finished, so it could not be read";
+const AGAIN_MSG = "the AI\u2019s answer could not be read, even after asking it again";
+// keys: the fields a real answer has; a retry that carries none of them is not this answer.
+const readJSONObjectOrAskAgain = async (provider, apiKey, blocks, label, keys) => {
+  const text=typeof blocks==="string"?blocks:blocksText(blocks);
+  try { return readJSONObject(text); } catch(first) {
+    if(blocks&&blocks.cut) throw unreadable(CUT_SHORT_MSG);
+    if(!text.includes("{")) throw first;
+    const again=await askForCleanJSON(provider,apiKey,text,"one JSON object",label);
+    let v; try { v=readJSONObject(again); } catch(e){ throw unreadable(AGAIN_MSG); }
+    if(keys&&keys.length&&!keys.some(k=>k in v)) throw unreadable(AGAIN_MSG);
+    return v;
+  }
+};
+// The list readers' twin: a list answer that cannot be read is asked for once more, then said.
+const extractJSONOrAskAgain = async (provider, apiKey, blocks, label) => {
+  try { return extractJSON(blocks); } catch(first) {
+    if(blocks&&blocks.cut) throw unreadable(CUT_SHORT_MSG+". Try rescanning.");
+    const text=blocksText(blocks);
+    if(!/[[{]/.test(text)) throw first;
+    const again=await askForCleanJSON(provider,apiKey,text,"a JSON list",label);
+    try { const v=extractJSON([{text:again}]); if(Array.isArray(v)&&v.every(x=>x&&typeof x==="object")) return v; } catch(e){}
+    throw unreadable(AGAIN_MSG+". Try rescanning.");
+  }
 };
 
 const extractJSON = (blocks) => {
@@ -1275,8 +1334,9 @@ const extractJSON = (blocks) => {
   const arrEnd = cleaned.lastIndexOf("]");
   if(arrStart !== -1 && arrEnd > arrStart) {
     const slice = cleaned.substring(arrStart, arrEnd+1);
-    try { return JSON.parse(slice); } catch(e) {
-      // Try fixing common issues: trailing commas, unescaped quotes
+    { const r=jsonTry(slice); if(r.ok) return r.v; }
+    {
+      // Try fixing common issues: unquoted keys, single-quoted values
       try {
         const fixed = slice
           .replace(/,\s*}/g,"}")
@@ -1293,7 +1353,7 @@ const extractJSON = (blocks) => {
   const objEnd = cleaned.lastIndexOf("}");
   if(objStart !== -1 && objEnd > objStart) {
     const slice = cleaned.substring(objStart, objEnd+1);
-    try { return [JSON.parse(slice)]; } catch(e) {}
+    { const r=jsonTry(slice); if(r.ok) return Array.isArray(r.v)?r.v:[r.v]; }
   }
 
   // Step 4: Try parsing the whole thing as JSON
@@ -1605,7 +1665,7 @@ const runSignalCheck = async ({provider, apiKey, saved, hidden}) => {
     +"\n\nReturn ONLY a JSON array with one item per company: {\"name\":\"the company exactly as written above\",\"status\":\"new\" | \"nothing\" | \"unreadable\",\"quote\":\"for new only: the exact words as written on the page, never reworded\",\"url\":\"the https link to that page\",\"date\":\"YYYY-MM-DD it was published\",\"why\":\"at most 8 words on why it could matter\"}. Use \"unreadable\" when the page you found could not be read. Never invent news.";
   const tools=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:8}]:[];
   const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],tools,sys,"SIGNALS-WEEK");
-  const got=extractJSON(blocks); const arr=Array.isArray(got)?got:[];
+  const got=await extractJSONOrAskAgain(provider,apiKey,blocks,"SIGNALS-WEEK"); const arr=Array.isArray(got)?got:[];
   const seen=new Set();
   for(const it of arr){
     const c=list.find(x=>leadName(x.name)===leadName(it&&it.name)); if(!c||seen.has(c.name)) continue;
@@ -1915,7 +1975,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
 
     try {
       const blocks = await callLLM(provider,apiKey,[{role:"user",content:boardPrompt}],useSearch,sys,"PROSPECTS",(m)=>setScanLog(p=>[...p,m]));
-      const aiResults = extractJSON(blocks);
+      const aiResults = await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const br=keepSourced(aiResults.map((v,i)=>({...v,id:"b-"+Date.now()+"-"+i,moduleTag:"Prospect",scannedAt:now})),"bs");foldFoundAgain(br,setSaved);
       setBoardResults(br);storage.set("bs-results",br);
@@ -2023,7 +2083,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
 
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:partnerPrompt}],useSearch,sys,"PARTNERS",(m)=>setScanLog(p=>[...p,m]));
-      const results=extractJSON(blocks);
+      const results=await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const vr=keepSourced(results.map((v,i)=>({...v,id:"v-"+Date.now()+"-"+i,moduleTag:v.partnerType||"Partner",scannedAt:now})),"vs");foldFoundAgain(vr,setSaved);
       setVentures(vr);storage.set("vs-results",vr);
@@ -2139,7 +2199,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
 
     try {
       const blocks = await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"BUYERS",(m)=>setScanLog(p=>[...p,m]));
-      const aiResults = extractJSON(blocks);
+      const aiResults = await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now = new Date().toISOString();
       const merged = keepSourced(aiResults.map((v,i)=>({...v,id:"es-"+Date.now()+"-"+i,moduleTag:v.decisionMakerRole||v.probableRole||"Buyer",scannedAt:now})),"es");foldFoundAgain(merged,setSaved);
       setEsResults(merged);
@@ -2269,7 +2329,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
 
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"SIGNALS",(m)=>setScanLog(p=>[...p,m]));
-      const results=extractJSON(blocks);
+      const results=await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const hr=keepSourced(results.map((v,i)=>({...v,id:"sh-"+Date.now()+"-"+i,moduleTag:v.signalType||"Signal",scannedAt:now})),"sh");foldFoundAgain(hr,setSaved);
       setHustles(hr);storage.set("sh-results",hr);storage.set("sh-last-scanned",now);setShLastScanned(now);
@@ -2376,7 +2436,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
 
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"ICP",(m)=>setScanLog(p=>[...p,m]));
-      const results=extractJSON(blocks);
+      const results=await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const dr=keepSourced(results.map((v,i)=>({...v,id:"dm-"+Date.now()+"-"+i,moduleTag:"ICP Match",scannedAt:now})),"dm");foldFoundAgain(dr,setSaved);
       setDeals(dr);storage.set("dm-results",dr);storage.set("dm-last-scanned",now);setDmLastScanned(now);
@@ -3404,7 +3464,7 @@ feeBasis: one short line explaining how you arrived at the number.
 Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSON.`;
 
       const blocks = await callLLM(provider, apiKey, [{role:"user",content:prompt}], [], "You are a JSON API. Return ONLY raw JSON.", "VALUE");
-      const results = extractJSON(blocks);
+      const results = await extractJSONOrAskAgain(provider,apiKey,blocks,"VALUE");
       if(results&&results.length>0){
         setSaved(prev => prev.map(s => {
           const match = results.find(r => r.name === s.name || s.name?.includes(r.name) || r.name?.includes(s.name));
@@ -3692,15 +3752,12 @@ Return ONLY valid JSON (no markdown, no backticks):
 readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the company — if something is unknown, say so. OUTPUT ONLY JSON.`;
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],[],"You are a JSON API. Return only raw JSON, no markdown, no backticks.","READINESS",null);
-      const full=blocks.map(b=>b.text).join("").trim();
-      const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i===-1||j===-1) throw new Error("No JSON in response");
-      const got=stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
+      const full=blocks.map(b=>b.text||"").join("").trim();
+      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,blocks,"READINESS",["readinessScore","verdict"]));
       // An answer with no score and no verdict is not a reading: say so, never draw a 0/100.
       if(typeof got.readinessScore!=="number"&&!got.verdict) throw new Error("the answer had no readiness score in it");
       setAnalysis(got);
-    } catch(e){ setError("Could not assess this one: "+e.message+". Try again, or check the AI key in Settings."); }
+    } catch(e){ setError("Could not assess this one: "+e.message+(e.unreadable?". Try again.":". Try again, or check the AI key in Settings.")); }
     setLoading(false);
   };
 
@@ -3903,21 +3960,73 @@ const printHati = (html) => {
   w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(dressed,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"],ADD_ATTR:["target"]}):dressed);
   w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
 };
+// ─── WARM INTROS: THE AI'S MARKS ──────────────────────────────────────────────
+// The AI may mark a few words: [g:…] an opening, [a:…] timing or a first step, [r:…] a caution,
+// [v:…] another way in, **…** a name or number. At most two colours a text; the rest read bold.
+// Drawn as React elements (never HTML), and taken out wherever the words leave the page as text.
+const WARM_HL = {g:"green",a:"amber",r:"ruby",v:"violet"};
+const WARM_MARK_RE = /\[([garv]):((?:[^\[\]\n]|\[[garv]:[^\[\]\n]*\]){1,200})\]|\*\*([^*\n]{1,160})\*\*/g;
+// Marks inside a mark are taken out (never shown raw); a caution keeps its colour first.
+const warmParts = (s) => {
+  const str=String(s==null?"":s), found=[]; let m; const re=new RegExp(WARM_MARK_RE.source,"g");
+  while((m=re.exec(str))) found.push({i:m.index,end:re.lastIndex,k:m[1]||"b",x:m[1]?m[2]:m[3]});
+  const coloured=found.filter(f=>f.k!=="b"), keep=new Set([...coloured.filter(f=>f.k==="r"),...coloured.filter(f=>f.k!=="r")].slice(0,2));
+  const out=[]; let last=0;
+  for(const f of found){
+    if(f.i>last) out.push({k:"t",x:str.slice(last,f.i)});
+    out.push({k:f.k==="b"||keep.has(f)?f.k:"b",x:warmPlain(f.x)});
+    last=f.end;
+  }
+  if(last<str.length) out.push({k:"t",x:str.slice(last)});
+  return out;
+};
+const warmPlain = (s) => warmParts(s).map(p=>p.x).join("");
+const warmPlainOf = (a) => a&&typeof a==="object" ? (Array.isArray(a)?a.map(warmPlainOf):Object.fromEntries(Object.entries(a).map(([k,v])=>[k,warmPlainOf(v)]))) : (typeof a==="string"?warmPlain(a):a);
+const WarmText = ({s,t}) => <>{warmParts(s).map((p,i)=>p.k==="t"?<React.Fragment key={i}>{p.x}</React.Fragment>:p.k==="b"?<b key={i} style={{fontWeight:600,color:t.text}}>{p.x}</b>:<span key={i} style={{background:ST[WARM_HL[p.k]].bg,color:ST[WARM_HL[p.k]].fg,borderRadius:5,padding:"1px 5px",fontWeight:500,WebkitBoxDecorationBreak:"clone",boxDecorationBreak:"clone"}}>{p.x}</span>)}</>;
+// The same marks on a printed page (a standalone page: literal colours, every word escaped).
+const warmMarkHtml = (s) => warmParts(s).map(p=>p.k==="t"?hpEsc(p.x):p.k==="b"?"<strong>"+hpEsc(p.x)+"</strong>":"<span style=\"background:"+ST[WARM_HL[p.k]].bg+";color:"+ST[WARM_HL[p.k]].fg+";border-radius:4px;padding:0 4px\">"+hpEsc(p.x)+"</span>").join("");
+// The route line carries a SHORT label; the rest of the route's words go under the person in Key contacts.
+const WARM_NO_LINK_RE = /^(?:you have no|you do not have any|you don't have any|there is no|i found no|no)\s+(?:confirmed |known |direct |clear |existing |warm )?(?:link|connection|route|path)/i;
+// A sentence that ONLY says there is no link (nothing else in it): said on the line, not repeated below.
+const WARM_NO_LINK_ONLY_RE = /^(?:you have no|you do not have any|you don't have any|there is no|i found no|no)\s+(?:confirmed |known |direct |clear |existing |warm )?(?:link|connection|route|path)s?(?:\s+(?:found|known|yet))?(?:\s+to\s+(?:him|her|them|this person))?\s*[.!]?$/i;
+const WARM_ABBR_RE = /(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Ltd|Inc|Co|Corp|No|vs|etc|approx)|\b(?:e\.g|i\.e)|\b[A-Z](?:\.[A-Z])*)$/;
+const warmFirstSentence = (path) => {
+  const re=/[.!?](?=\s+[A-Z"“'(\[*]|\s*$)/g; let m;
+  while((m=re.exec(path))){ if(m[0]==="."&&WARM_ABBR_RE.test(path.slice(0,m.index))) continue; return [path.slice(0,m.index+1),path.slice(m.index+1).trim()]; }
+  return [path,""];
+};
+const warmRoute = (c) => {
+  const path=String((c&&c.connectionPath)||"").trim(), via=warmPlain((c&&c.via)||"").trim();
+  const [first,rest]=warmFirstSentence(path);
+  const firstPlain=warmPlain(first).trim();
+  // "You have no confirmed link." is said once, on the line; any other words stay under the person.
+  const onlyNoLink=!!path&&WARM_NO_LINK_ONLY_RE.test(firstPlain);
+  const below=onlyNoLink?rest:path;
+  if(via) return {label:WARM_NO_LINK_RE.test(via)?"no confirmed link":via, rest:below};
+  if(!path||onlyNoLink) return {label:"no confirmed link", rest:below};
+  if(WARM_NO_LINK_RE.test(firstPlain)) return {label:"no confirmed link", rest:path};
+  // Old answers: the first sentence is the label (cut with "…" if long); every word is kept below unless it fits whole.
+  const f=firstPlain.replace(/[.!?]$/,"");
+  return {label:f, rest:f.length<=48?rest:path};
+};
+// The route in words, for print and copy: the line's label, then what is below it.
+const warmRouteText = (c) => { const r=warmRoute(c); const l=r.label.charAt(0).toUpperCase()+r.label.slice(1); return r.rest?l+" — "+warmPlain(r.rest):l; };
+const warmRouteHtml = (c) => { const r=warmRoute(c); const l=r.label.charAt(0).toUpperCase()+r.label.slice(1); return hpEsc(l)+(r.rest?" — "+warmMarkHtml(r.rest):""); };
 // The warm-intro answer as one printed page — used by Warm Intros, the pop-up and the Vault.
 const warmPrintHtml = (a, target, opts={}) => {
   const tone = {hot:["#E3F1E8","#1F6B45"],warm:["#E3F1E8","#1F6B45"],cold:["#F2F2F5","#6E6E73"]};
-  const contacts = (a.keyContacts||[]).filter(c=>c&&c.name).map(c=>{const tn=tone[c.warmthLevel]||tone.cold;return `<div class="hp-sheet"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${hpEsc(c.name)}</strong><span class="hp-badge" style="background:${tn[0]};color:${tn[1]}">${hpEsc(statusWord(c.warmthLevel||"cold"))}</span></div><div style="font-size:13px;color:#6E6E73">${hpEsc(c.role)}</div>${c.connectionPath?`<div style="font-size:13.5px;margin-top:4px"><span style="color:#6E6E73">Path: </span>${hpEsc(c.connectionPath)}</div>`:""}${c.rationale?`<div style="font-size:13px;color:#6E6E73;margin-top:2px">${hpEsc(c.rationale)}</div>`:""}</div>`;}).join("");
-  const list = (arr,tag) => (arr||[]).filter(Boolean).length?`<${tag} style="margin:0;padding-left:18px">${arr.filter(Boolean).map(x=>`<li style="margin-bottom:4px">${hpEsc(x)}</li>`).join("")}</${tag}>`:"";
+  const contacts = (a.keyContacts||[]).filter(c=>c&&c.name).map(c=>{const tn=tone[c.warmthLevel]||tone.cold;return `<div class="hp-sheet"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${hpEsc(warmPlain(c.name))}</strong><span class="hp-badge" style="background:${tn[0]};color:${tn[1]}">${hpEsc(statusWord(c.warmthLevel||"cold"))}</span></div><div style="font-size:13px;color:#6E6E73">${hpEsc(warmPlain(c.role))}</div><div style="font-size:13.5px;margin-top:4px"><span style="color:#6E6E73">🔗 How to reach them: </span>${warmRouteHtml(c)}</div>${c.rationale?`<div style="font-size:13.5px;margin-top:2px"><span style="color:#6E6E73">💡 Why them: </span>${warmMarkHtml(c.rationale)}</div>`:""}</div>`;}).join("");
+  const list = (arr,tag) => (arr||[]).filter(Boolean).length?`<${tag} style="margin:0;padding-left:18px">${arr.filter(Boolean).map(x=>`<li style="margin-bottom:4px">${warmMarkHtml(x)}</li>`).join("")}</${tag}>`:"";
   const day = new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"});
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${hpEsc(opts.title||("Warm paths into "+target))}</title></head><body>
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${hpEsc(opts.title||("Warm paths into "+target))}</title><style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body>
 <h1>Warm paths into ${hpEsc(target)}</h1>
 <p class="meta">${[opts.region,day].filter(Boolean).map(hpEsc).join(" · ")}</p>
-${a.targetSummary?`<div class="hp-sheet">${hpEsc(a.targetSummary)}</div>`:""}
+${a.targetSummary?`<div class="hp-sheet">${warmMarkHtml(a.targetSummary)}</div>`:""}
 ${contacts?`<h2>Who can introduce you</h2>${contacts}`:""}
-${a.recommendedApproach?`<h2>How to go about it</h2><div class="hp-sheet" style="background:#F1F6F3;border-color:#D5E6DC">${hpEsc(a.recommendedApproach)}</div>`:""}
+${a.recommendedApproach?`<h2>How to go about it</h2><div class="hp-sheet" style="background:#F1F6F3;border-color:#D5E6DC">${warmMarkHtml(a.recommendedApproach)}</div>`:""}
 ${list(a.networkAngles,"ol")?`<h2>Network angles</h2>${list(a.networkAngles,"ol")}`:""}
 ${list(a.icebreakers,"ul")?`<h2>Conversation starters</h2>${list(a.icebreakers,"ul")}`:""}
-${(a.mutualOrgs||[]).filter(Boolean).length?`<h2>Shared organisations</h2><p>${a.mutualOrgs.filter(Boolean).map(hpEsc).join(" · ")}</p>`:""}
+${(a.mutualOrgs||[]).filter(Boolean).length?`<h2>Shared organisations</h2><p>${a.mutualOrgs.filter(Boolean).map(x=>hpEsc(warmPlain(x))).join(" · ")}</p>`:""}
 <p class="hp-foot">Made by HaTi BD${opts.me?" for "+hpEsc(opts.me):""}. An AI estimate: check each path before you use it.</p>
 </body></html>`;
 };
@@ -3926,60 +4035,72 @@ const WARM_TONE = {hot:"green",warm:"green",cold:"gray"};
 const WarmAnswer = ({t, a, me, company, onSaveContact, isMobile}) => {
   if(!a) return null;
   const contacts=(a.keyContacts||[]).filter(c=>c&&c.name);
-  const H5=({children})=><div style={{fontSize:13.5,fontWeight:500,color:t.text,margin:"0 0 6px"}}>{children}</div>;
+  const H5=({e,children})=><div style={{fontSize:14,fontWeight:500,color:t.text,margin:"0 0 8px"}}><span aria-hidden="true" style={{marginRight:6}}>{e}</span>{children}</div>;
   const box={border:"1px solid "+t.border,borderRadius:10,padding:"8px 12px",display:"flex",gap:9,alignItems:"center",background:t.card,minWidth:0,flexShrink:0,maxWidth:isMobile?"100%":260};
-  const sec={borderTop:"1px solid "+t.border,padding:"10px 0",minWidth:0};
+  const sec={borderTop:"1px solid "+t.border,padding:"12px 0",minWidth:0};
+  const whoW=isMobile?{flex:1}:{width:260};
+  const ln={fontSize:13,color:t.textMuted,lineHeight:1.65,margin:"5px 0 0"};
+  const lbl={fontWeight:500,color:t.text};
   return (
-    <div>
-      {a.targetSummary&&<p style={{fontSize:14,color:t.textMuted,lineHeight:1.6,margin:"0 0 6px"}}>{a.targetSummary}</p>}
+    <div style={{lineHeight:1.5}}>
+      {a.targetSummary&&<p style={{fontSize:14,color:t.textMuted,lineHeight:1.6,margin:"0 0 6px"}}><WarmText t={t} s={a.targetSummary}/></p>}
       {contacts.map((c,i)=>{
         const cold=!(c.warmthLevel==="hot"||c.warmthLevel==="warm");
+        const r=warmRoute(c);
         return (
           <div key={i} style={{display:"flex",alignItems:"center",margin:i?"8px 0 0":"14px 0 0",flexWrap:isMobile?"wrap":"nowrap",gap:isMobile?6:0}}>
             <div style={{...box,background:PAL.isLight?"#1D1D1F":t.input,borderColor:PAL.isLight?"#1D1D1F":t.border}}>
               <div><b style={{display:"block",fontSize:13.5,fontWeight:500,color:PAL.isLight?"#fff":t.text}}>You</b>{me&&<span style={{fontSize:12,color:PAL.isLight?"#C7C7CC":t.textDim}}>{me}</span>}</div>
             </div>
-            <div title={c.connectionPath||""} style={{flex:1,minWidth:isMobile?"100%":60,textAlign:"center",fontSize:12,color:t.textDim,position:"relative",padding:"0 6px"}}>
+            <div style={{flex:1,minWidth:isMobile?"100%":60,textAlign:"center",fontSize:12,color:cold?t.textDim:ST.green.fg,position:"relative",padding:"0 6px"}}>
               <span aria-hidden="true" style={{position:"absolute",left:0,right:0,top:"50%",borderTop:"1.5px "+(cold?"dashed "+(PAL.isLight?"#D1D1D6":t.border):"solid "+ST.green.dot)}}/>
-              <em style={{position:"relative",background:t.card,padding:"0 8px",fontStyle:"normal",display:"inline-block",maxWidth:"100%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"middle"}}>{c.connectionPath||(cold?"no one in between":"connected")}</em>
+              <em style={{position:"relative",background:t.card,padding:"0 8px",fontStyle:"normal",display:"inline-block",maxWidth:"100%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"middle"}}>{r.label}</em>
             </div>
-            <div style={{...box,borderColor:PAL.isLight?"#B5CDC1":t.accent+"55",background:PAL.isLight?"#EEF3F0":t.accentDim}}>
+            <div style={{...box,...whoW,borderColor:PAL.isLight?"#B5CDC1":t.accent+"55",background:PAL.isLight?"#EEF3F0":t.accentDim}}>
               <Mono name={c.name} sm/>
-              <div style={{minWidth:0}}><b style={{display:"block",fontSize:13.5,fontWeight:500,color:t.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.name}</b><span style={{fontSize:12,color:t.textDim,display:"block",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{[c.role,company].filter(Boolean).join(", ")}</span></div>
+              <div style={{minWidth:0}}><b style={{display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",fontSize:13.5,fontWeight:500,color:t.text,lineHeight:1.3}}>{warmPlain(c.name)}</b>{c.role&&<span style={{fontSize:12,color:t.textDim,display:"block",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{warmPlain(c.role)}</span>}</div>
             </div>
-            <Badge tone={WARM_TONE[c.warmthLevel]||"gray"} style={{marginLeft:8}}>{statusWord(c.warmthLevel||"cold")}</Badge>
+            <div style={{width:72,flexShrink:0,display:"flex",justifyContent:"flex-end"}}><Badge tone={WARM_TONE[c.warmthLevel]||"gray"}>{statusWord(c.warmthLevel||"cold")}</Badge></div>
           </div>
         );
       })}
-      <div style={{display:"grid",gridTemplateColumns:isMobile?"minmax(0,1fr)":"minmax(0,1fr) minmax(0,1fr)",gap:"0 28px",marginTop:12}}>
-        {contacts.length>0&&<div style={sec}><H5>Key contacts</H5>
-          {contacts.map((c,i)=>(
-            <div key={i} style={{padding:"4px 0"}}>
-              <div style={{display:"flex",gap:9,alignItems:"center",fontSize:13}}>
+      <div style={{display:"grid",gridTemplateColumns:isMobile?"minmax(0,1fr)":"minmax(0,1fr) minmax(0,1fr)",gap:"0 32px",marginTop:16}}>
+        {contacts.length>0&&<div style={sec}><H5 e="👥">Key contacts</H5>
+          {contacts.map((c,i)=>{
+            const r=warmRoute(c);
+            return (
+              <div key={i} style={{display:"flex",gap:10,padding:"7px 0"}}>
                 <Mono name={c.name} sm/>
-                <div style={{minWidth:0,flex:1}}>{c.name}{c.role&&<span style={{color:t.textDim,fontSize:12.5}}> · {c.role}</span>}</div>
-                {onSaveContact&&<button onClick={()=>onSaveContact(c)} style={{...btnOf(t,"link"),fontSize:12.5}}>Save contact</button>}
+                <div style={{minWidth:0,flex:1}}>
+                  <div style={{display:"flex",gap:10,alignItems:"baseline",justifyContent:"space-between",fontSize:13.5}}>
+                    <div style={{minWidth:0}}><b style={{fontWeight:600,color:t.text}}>{warmPlain(c.name)}</b>{c.role&&<span style={{color:t.textDim,fontSize:12.5}}> · {warmPlain(c.role)}</span>}</div>
+                    {onSaveContact&&<button onClick={()=>onSaveContact({...c,name:warmPlain(c.name),role:warmPlain(c.role)})} style={{...btnOf(t,"link"),fontSize:12.5,flexShrink:0}}>Save contact</button>}
+                  </div>
+                  {r.rest&&<p style={ln}><span style={lbl}>🔗 How to reach them</span> · <WarmText t={t} s={r.rest}/></p>}
+                  {c.rationale&&<p style={ln}><span style={lbl}>💡 Why them</span> · <WarmText t={t} s={c.rationale}/></p>}
+                </div>
               </div>
-              {c.rationale&&<div style={{fontSize:12.5,color:t.textMuted,lineHeight:1.5,margin:"3px 0 0 35px"}}>{c.rationale}</div>}
-            </div>
-          ))}
+            );
+          })}
         </div>}
-        {a.recommendedApproach&&<div style={sec}><H5>Recommended approach</H5><p style={{fontSize:13,color:t.textMuted,margin:0,lineHeight:1.6}}>{a.recommendedApproach}</p></div>}
-        {(a.icebreakers||[]).filter(Boolean).length>0&&<div style={sec}><H5>Conversation starters</H5><ul style={{margin:0,paddingLeft:16}}>{a.icebreakers.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.6}}>{x}</li>)}</ul></div>}
-        {(a.networkAngles||[]).filter(Boolean).length>0&&<div style={sec}><H5>Network angles</H5><ol style={{margin:0,paddingLeft:18}}>{a.networkAngles.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.6}}>{x}</li>)}</ol></div>}
-        {(a.mutualOrgs||[]).filter(Boolean).length>0&&<div style={sec}><H5>Shared organisations</H5><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{a.mutualOrgs.filter(Boolean).map((o,i)=><span key={i} style={chipOf(t,false,true)}>{o}</span>)}</div></div>}
+        {a.recommendedApproach&&<div style={sec}><H5 e="🧭">Recommended approach</H5><p style={{fontSize:13.5,color:t.textMuted,margin:0,lineHeight:1.7}}><WarmText t={t} s={a.recommendedApproach}/></p></div>}
+        {(a.icebreakers||[]).filter(Boolean).length>0&&<div style={sec}><H5 e="💬">Conversation starters</H5><ul style={{margin:0,padding:0,listStyle:"none"}}>{a.icebreakers.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.65,margin:"0 0 6px",paddingLeft:24,position:"relative"}}><span aria-hidden="true" style={{position:"absolute",left:0}}>💬</span><WarmText t={t} s={x}/></li>)}</ul></div>}
+        {(a.networkAngles||[]).filter(Boolean).length>0&&<div style={sec}><H5 e="🕸️">Network angles</H5><ol style={{margin:0,paddingLeft:18}}>{a.networkAngles.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.65,marginBottom:6}}><WarmText t={t} s={x}/></li>)}</ol></div>}
+        {(a.mutualOrgs||[]).filter(Boolean).length>0&&<div style={sec}><H5 e="🏢">Shared organisations</H5><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{a.mutualOrgs.filter(Boolean).map((o,i)=><span key={i} style={chipOf(t,false,true)}>{warmPlain(o)}</span>)}</div></div>}
       </div>
     </div>
   );
 };
 
+const niRun = {n:0};
 const NetworkIntelligencePanel = ({item,profile,apiKey,provider,t,onClose,onSaveAnalysis,onSaveToVault,onSaveContact}) => {
   const [analysis,setAnalysis]=useState(item.networkAnalysis||null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState(null);
   const [target,setTarget]=useState(item.name||"");
   const [savedToVault,setSavedToVault]=useState(false);
-  const cachedAt = item.networkAnalysedAt ? new Date(item.networkAnalysedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}) : null;
+  const [ranAt,setRanAt]=useState(item.networkAnalysis?item.networkAnalysedAt||null:null);
+  const cachedAt = ranAt ? new Date(ranAt).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}) : null;
 
   const strategy = NETWORK_STRATEGIES[item.source] || NETWORK_STRATEGIES.default;
   const sourceLabel = {board:"Pilot Finder",hustle:"Pain Signal",exec:"Decision Maker",venture:"Partner",deal:"ICP Match"}[item.source]||"Prospect";
@@ -4017,18 +4138,15 @@ IMPORTANT — ${strategy.avoid}
 Write everything from MY perspective — I am the one seeking the introduction. Use "you" when referring to me. For example: "You likely know Stephen through your time at BMI Group..." not "Young knows Stephen through...".
 
 Return ONLY valid JSON:
-{"targetSummary":"2 sentence summary of target and why relevant for this specific opportunity type","keyContacts":[{"name":"Contact name","role":"Their role","connectionPath":"How you likely know them or can reach them — written directly to me","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your specific ${sourceLabel} goal"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
-Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
+{"targetSummary":"2 sentence summary of target and why relevant for this specific opportunity type","keyContacts":[{"name":"Contact name","role":"Their role","connectionPath":"How you likely know them or can reach them — written directly to me","via":"3-6 words naming who or what the link runs through, e.g. via Per Nilsson, ex-DHL — or exactly: no confirmed link","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your specific ${sourceLabel} goal"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
+Return 2-4 key contacts relevant to the ${sourceLabel} goal. In connectionPath, rationale, recommendedApproach, icebreakers, networkAngles and targetSummary you may mark AT MOST TWO short key phrases per text: [g:phrase] for an opening or good sign, [a:phrase] for timing or a step to take first, [r:phrase] for a caution, [v:phrase] for another way in; put key names and numbers in **double asterisks**. Never nest marks and never mark name, role or via. OUTPUT ONLY JSON.`;
     try {
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
-      const full=blocks.map(b=>b.text).join("");
-      const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i===-1||j===-1) throw new Error("No JSON returned");
-      const parsed = stripCiteTags(JSON.parse(cleaned.substring(i,j+1)));
-      setAnalysis(parsed);
-      if(onSaveAnalysis) onSaveAnalysis(item.id||item.name, parsed);
+      const full=blocks.map(b=>b.text||"").join("");
+      const parsed = stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,blocks,"NETWORK",["targetSummary","keyContacts"]));
+      setAnalysis(parsed); setRanAt(new Date().toISOString());
+      if(onSaveAnalysis && leadName(target)===leadName(item.name)) onSaveAnalysis(item.id||item.name, parsed);
     } catch(e){setError("Analysis failed: "+e.message);}
     setLoading(false);
   };
@@ -4904,9 +5022,9 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo, 
     let text = doc.content||"";
     if (doc.contentType === "network-intel") {
       try {
-        const a = JSON.parse(text||"{}");
+        const a = warmPlainOf(JSON.parse(text||"{}"));
         text = [doc.title, a.targetSummary,
-          (a.keyContacts||[]).length ? "Key contacts\n"+a.keyContacts.map(c=>"- "+[c.name,c.role].filter(Boolean).join(", ")+(c.warmthLevel?" ("+c.warmthLevel+")":"")+(c.connectionPath?"\n  Path: "+c.connectionPath:"")+(c.rationale?"\n  "+c.rationale:"")).join("\n") : "",
+          (a.keyContacts||[]).length ? "Key contacts\n"+a.keyContacts.map(c=>"- "+[c.name,c.role].filter(Boolean).join(", ")+(c.warmthLevel?" ("+c.warmthLevel+")":"")+"\n  How to reach them: "+warmRouteText(c)+(c.rationale?"\n  "+c.rationale:"")).join("\n") : "",
           a.recommendedApproach ? "Recommended approach\n"+a.recommendedApproach : "",
           (a.icebreakers||[]).length ? "Conversation starters\n"+a.icebreakers.map(x=>"- "+x).join("\n") : "",
           (a.networkAngles||[]).length ? "Network angles\n"+a.networkAngles.map((x,i)=>(i+1)+". "+x).join("\n") : "",
@@ -5343,10 +5461,8 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],[],"You extract structured product information. Return only valid JSON, no markdown, no explanation.","PRODUCT",null);
       const text=blocks.map(b=>b.text||"").join("").trim();
-      const cleaned=text.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i>-1&&j>-1){
-        const extracted=JSON.parse(cleaned.substring(i,j+1));
+      if(text.includes("{")){
+        const extracted=await readJSONObjectOrAskAgain(provider,apiKey,blocks,"PRODUCT",["productName","productSummary","problemSolved","pilotOffer","pricingModel","differentiators","competitors"]);
         // Only overwrite fields the AI actually filled in
         const clean={}; for(const k in extracted){ if((extracted[k]||"").toString().trim()) clean[k]=extracted[k]; }
         setLocalProfile(p=>({...p,...clean}));
@@ -5610,7 +5726,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
 
 // ─── NETWORK MODULE PAGE ─────────────────────────────────────────────────────
 const NetworkModulePage = ({t,profile,apiKey,provider,isMobile,saved,onOpenChat,
-  niLoading,setNiLoading,niAnalysis,setNiAnalysis,niError,setNiError,niTarget,setNiTarget,niFreeSearch,setNiFreeSearch,onSaveToVault,onSaveContact,onOpenDocs}) => {
+  niLoading,setNiLoading,niAnalysis,setNiAnalysis,niError,setNiError,niTarget,setNiTarget,niFreeSearch,setNiFreeSearch,onSaveAnalysis,onSaveToVault,onSaveContact,onOpenDocs}) => {
   const freeSearch=niFreeSearch; const setFreeSearch=setNiFreeSearch;
   const activeTarget=niTarget; const setActiveTarget=setNiTarget;
   const analysis=niAnalysis; const setAnalysis=setNiAnalysis;
@@ -5618,8 +5734,17 @@ const NetworkModulePage = ({t,profile,apiKey,provider,isMobile,saved,onOpenChat,
   const error=niError; const setError=setNiError;
   const [savedToVault,setSavedToVault]=useState(false);
 
+  // The Pipeline card this target is, if any: its kept answer is shown instead of asking again.
+  const cardOf=(item)=>item?((item.id&&saved.find(s=>s.id===item.id))||(saved.includes(item)?item:null)||pipelineMatch(item,saved)):null;
+  const openTarget=(item)=>{
+    if(loading&&activeTarget&&cardOf(activeTarget)&&cardOf(activeTarget)===cardOf(item)) return;
+    const card=cardOf(item);
+    if(card&&card.networkAnalysis){ niRun.n++; setLoading(false); setActiveTarget(card); setAnalysis(card.networkAnalysis); setError(null); return; }
+    runAnalysis(card||item);
+  };
   const runAnalysis=async(item)=>{
-    if(!apiKey){setError("No API key configured. Add your key in Settings.");return;}
+    if(!apiKey){niRun.n++;setActiveTarget(item);setAnalysis(null);setLoading(false);setError("No API key configured. Add your key in Settings.");return;}
+    const run=++niRun.n;
     setActiveTarget(item);setAnalysis(null);setError(null);setLoading(true);
     const strategy = NETWORK_STRATEGIES[item.source] || NETWORK_STRATEGIES.default;
     const sourceLabel = {board:"Pilot Finder",hustle:"Pain Signal",exec:"Decision Maker",venture:"Partner",deal:"ICP Match"}[item.source]||"Prospect";
@@ -5649,23 +5774,24 @@ IMPORTANT — ${strategy.avoid}
 Write everything from MY perspective. Use "you" when referring to me. For example: "You likely know this contact through your time at..." not "Young knows this contact through...".
 
 Return ONLY valid JSON:
-{"targetSummary":"2 sentence summary of target and why relevant for this ${sourceLabel} goal","keyContacts":[{"name":"Contact name","role":"Their role at the target","connectionPath":"How you likely know them or can reach them — written to me directly","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your ${sourceLabel} goal specifically"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
-Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
+{"targetSummary":"2 sentence summary of target and why relevant for this ${sourceLabel} goal","keyContacts":[{"name":"Contact name","role":"Their role at the target","connectionPath":"How you likely know them or can reach them — written to me directly","via":"3-6 words naming who or what the link runs through, e.g. via Per Nilsson, ex-DHL — or exactly: no confirmed link","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your ${sourceLabel} goal specifically"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
+Return 2-4 key contacts relevant to the ${sourceLabel} goal. In connectionPath, rationale, recommendedApproach, icebreakers, networkAngles and targetSummary you may mark AT MOST TWO short key phrases per text: [g:phrase] for an opening or good sign, [a:phrase] for timing or a step to take first, [r:phrase] for a caution, [v:phrase] for another way in; put key names and numbers in **double asterisks**. Never nest marks and never mark name, role or via. OUTPUT ONLY JSON.`;
     try {
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
-      const full=blocks.map(b=>b.text).join("");
-      const cleaned=full.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i===-1||j===-1) throw new Error("No JSON returned");
-      setAnalysis(stripCiteTags(JSON.parse(cleaned.substring(i,j+1))));
-    } catch(e){setError("Analysis failed: "+e.message);}
-    setLoading(false);
+      const full=blocks.map(b=>b.text||"").join("");
+      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,blocks,"NETWORK",["targetSummary","keyContacts"]));
+      const card=cardOf(item);
+      if(card&&onSaveAnalysis) onSaveAnalysis(card.id||card.name, got);   // kept, even if the reader moved on
+      if(run===niRun.n) setAnalysis(got);
+    } catch(e){ if(run===niRun.n) setError("Analysis failed: "+e.message); }
+    if(run===niRun.n) setLoading(false);
   };
 
   const launchSearch=()=>{
     if(!freeSearch.trim()) return;
-    runAnalysis({name:freeSearch,region:"",sector:"",companyDescription:"",fitReasons:[]});
+    const typed={name:freeSearch,region:"",sector:"",companyDescription:"",fitReasons:[]};
+    runAnalysis(cardOf(typed)||typed);
   };
 
   const handlePrint=()=>{
@@ -5691,7 +5817,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
           <div style={sheetOf(t,{padding:0,overflow:"hidden"})}>
             {saved.map((item,i)=>{
               const isActive=activeTarget&&activeTarget.name===item.name;
-              return <button key={item.id||i} onClick={()=>runAnalysis(item)} title={"Find warm paths into "+item.name} style={{...btn0,display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:isActive?rowOn:"transparent",borderTop:i?"1px solid "+t.border:"none",textAlign:"left",width:"100%"}}>
+              return <button key={item.id||i} onClick={()=>openTarget(item)} title={(item.networkAnalysis?"Show the warm paths found into ":"Find warm paths into ")+item.name} style={{...btn0,display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:isActive?rowOn:"transparent",borderTop:i?"1px solid "+t.border:"none",textAlign:"left",width:"100%"}}>
                 <Mono name={item.name} sm/>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:13.5,fontWeight:500,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}</div>
@@ -5713,7 +5839,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
           {activeTarget&&<div style={{display:"flex",alignItems:"flex-start",gap:10,flexWrap:"wrap",marginBottom:loading||error?12:4}}>
             <div style={{flex:1,minWidth:200}}>
               <div style={{fontFamily:SERIF,fontSize:24,color:t.text,lineHeight:1.2}}>Warm paths into {activeTarget.name}</div>
-              <div style={{fontSize:12.5,color:t.textDim,marginTop:4}}>{loading?"Looking…":analysis?((analysis.keyContacts||[]).length+" route"+((analysis.keyContacts||[]).length===1?"":"s")+" found · from your professional background"):(error?"Not found":"")}</div>
+              <div style={{fontSize:12.5,color:t.textDim,marginTop:4}}>{loading?"Looking…":analysis?((analysis.keyContacts||[]).length+" route"+((analysis.keyContacts||[]).length===1?"":"s")+" found · from your professional background"+(((c)=>c&&c.networkAnalysedAt&&(c.networkAnalysis===analysis||JSON.stringify(c.networkAnalysis)===JSON.stringify(analysis))?" · found "+new Date(c.networkAnalysedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"")(cardOf(activeTarget)))):(error?"Not found":"")}</div>
             </div>
             {analysis&&!loading&&<>
               {onSaveToVault&&<button onClick={()=>{
@@ -5723,13 +5849,13 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
                   content: JSON.stringify(analysis),
                   contentType:"network-intel",
                   sourceOpportunity: activeTarget.name||"",
-                  sourceItem: activeTarget,
+                  sourceItem: (({networkAnalysis,...rest})=>rest)(activeTarget),
                   niTarget: activeTarget.name||"",
                   niRegion: activeTarget.region||"",
                 });
                 setSavedToVault(true);
                 setTimeout(()=>setSavedToVault(false),2500);
-              }} style={btnOf(t,"grey")}>{savedToVault?"✓ Saved":"Save analysis"}</button>}
+              }} style={btnOf(t,"grey")}>{savedToVault?"✓ Saved":"Save to Vault"}</button>}
               {onOpenDocs&&<button onClick={()=>onOpenDocs(activeTarget)} style={btnOf(t,"black")}>Write the intro ask</button>}
             </>}
           </div>}
@@ -6561,10 +6687,8 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
     try {
       const blocks=await callLLM(localProvider||"claude",localApiKey,[{role:"user",content:prompt}],[],"You extract structured product information. Return only valid JSON, no markdown, no explanation.","PRODUCT",null);
       const text=blocks.map(b=>b.text||"").join("").trim();
-      const cleaned=text.replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
-      const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-      if(i>-1&&j>-1){
-        const parsed=JSON.parse(cleaned.substring(i,j+1));
+      if(text.includes("{")){
+        const parsed=await readJSONObjectOrAskAgain(localProvider||"claude",localApiKey,blocks,"PRODUCT",["productName","productSummary","problemSolved","pilotOffer","pricingModel","differentiators","competitors"]);
         const clean={}; for(const k in parsed){ if((parsed[k]||"").toString().trim()) clean[k]=parsed[k]; }
         setProduct(p=>({...p,...clean}));
         setExtractMsg("✓ Filled in below — check it and edit anything that's wrong");
@@ -7027,7 +7151,7 @@ Return ONLY: {"action":"scan"} or {"action":"chat"}`;
         const out=await callLLM(provider,apiKey,[{role:"user",content:userMsg}],[],routerSys,"Router");
         const txt=(out||[]).map(b=>b.text||"").join("").trim();
         const m=txt.match(/\{[^}]*\}/);
-        try { return (m&&JSON.parse(m[0]).action)||"scan"; } catch { return "scan"; }
+        { const r=m?jsonTry(m[0]):{ok:false}; return (r.ok&&r.v&&r.v.action)||"scan"; }
       }
       const res = await fetch("https://api.anthropic.com/v1/messages",{
         method:"POST",
@@ -7037,7 +7161,7 @@ Return ONLY: {"action":"scan"} or {"action":"chat"}`;
       if(res.ok){
         const d=await res.json();
         const txt=(d.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("").trim();
-        try { return JSON.parse(txt).action||"scan"; } catch { return "scan"; }
+        { const r=jsonTry(txt); return (r.ok&&r.v&&r.v.action)||"scan"; }
       }
     } catch {}
     return "scan"; // default to scan if router fails — never leave user stranded
@@ -7139,7 +7263,7 @@ Keep replies short and direct. Use **bold** for company names and key points.`;
         (m) => addLog(m)
       );
       const raw = planBlocks.map(b=>b.text||"").join("").replace(/```json[\s\S]?/g,"").replace(/```/g,"").trim();
-      plan = JSON.parse(raw);
+      plan = readJSONObject(raw);
     } catch(e) {
       plan = buildFallbackPlan(userMsg);
       addLog("Using fallback plan: " + e.message);
@@ -7177,7 +7301,7 @@ Keep replies short and direct. Use **bold** for company names and key points.`;
           useSearch, sys, step.module.toUpperCase(),
           (m) => addLog(m)
         );
-        const raw = extractJSON(blocks);
+        const raw = await extractJSONOrAskAgain(provider,apiKey,blocks,"AGENT");
         results = Array.isArray(raw) ? raw : [];
         addLog(`✓ ${results.length} results found`);
       } catch(e) {
@@ -7225,7 +7349,7 @@ Keep replies short and direct. Use **bold** for company names and key points.`;
             const retryStep = {...step, geography: broaderGeo};
             const {prompt:rp, sys:rs, useSearch:ru} = buildScanPrompt(retryStep, userMsg, requestedCount);
             const retryBlocks = await callLLM(provider, apiKey, [{role:"user", content:rp}], ru, rs, step.module.toUpperCase()+"_RETRY", (m)=>addLog(m));
-            const retryRaw = extractJSON(retryBlocks);
+            const retryRaw = await extractJSONOrAskAgain(provider,apiKey,retryBlocks,"AGENT");
             const retryResults = (Array.isArray(retryRaw) ? retryRaw : []).slice(0, requestedCount || 6).map((r,idx2)=>({
               ...r, id:"va-"+step.module+"-r-"+Date.now()+"-"+idx2, source:step.module, scannedAt:new Date().toISOString(), vibeScanned:true
             }));
@@ -7742,6 +7866,9 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
       return next;
     });
   }, [schedulePipelineSync]);
+  // A warm-intro answer lives on its Pipeline card (one home): the Warm Intros page and the card pop-up both read and write it here.
+  const openWarm = (item)=>{ if(!item){setNetworkPanelItem(null);return;} setNetworkPanelItem((item.id&&saved.find(s=>s.id===item.id))||pipelineMatch(item,saved)||item); };
+  const saveWarm = React.useCallback((id,analysis)=>{ setSaved(p=>p.map(s=>(s.id===id||(!s.id&&s.name===id))?{...s,networkAnalysis:analysis,networkAnalysedAt:new Date().toISOString()}:s)); },[setSaved]);
   const [chatContext,setChatContext]=useState(null);
   const [chatBrief,setChatBrief]=useState(null);
   const [chatMessages,setChatMessages]=useState(()=>storage.get("oos-chat-messages")||[{role:"assistant",content:"Hi! I'm your BD advisor. Ask me anything about the companies in your pipeline, who to chase next, or how to use the app.",id:"w1"}]);
@@ -8043,7 +8170,7 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
     const p=profile;
     const liveSaved=saved;
     const liveContext=chatContext;
-    const liveNiAnalysis=niAnalysis;
+    const liveNiAnalysis=warmPlainOf(niAnalysis);
     const liveNiTarget=niTarget;
 
     const profileSection=`${productContext(p)}
@@ -8116,15 +8243,17 @@ vaultData.slice(0,20).map(d=>"- "+d.title+" | "+d.type+(d.sourceOpportunity?" | 
 :"DOCUMENT VAULT: No documents saved yet.";
 
     // Warm intros — from live React state
-    const networkSection=liveNiAnalysis&&liveNiTarget?"WARM INTRO SEARCH LAST RUN:\nTarget: "+liveNiTarget+"\nKey contacts: "+((liveNiAnalysis.keyContacts||[]).slice(0,3).map(c=>c.name+" ("+c.role+", warmth: "+c.warmthLevel+")").join(", ")||"None identified")+"\nRecommended approach: "+(liveNiAnalysis.recommendedApproach||"Not set")+"\nNetwork angles: "+((liveNiAnalysis.networkAngles||[]).slice(0,3).join("; ")||"None")
-    :"WARM INTROS: Not yet run.";
+    const networkSection=liveNiAnalysis&&liveNiTarget?"WARM INTRO SEARCH LAST RUN:\nTarget: "+(liveNiTarget.name||liveNiTarget)+"\nKey contacts: "+((liveNiAnalysis.keyContacts||[]).slice(0,3).map(c=>c.name+" ("+c.role+", warmth: "+c.warmthLevel+")").join(", ")||"None identified")+"\nRecommended approach: "+(liveNiAnalysis.recommendedApproach||"Not set")+"\nNetwork angles: "+((liveNiAnalysis.networkAngles||[]).slice(0,3).join("; ")||"None")
+    :"WARM INTROS: none open on the Warm Intros page right now.";
+    const keptWarm=liveSaved.filter(s=>s.networkAnalysis).map(s=>({...s,networkAnalysis:warmPlainOf(s.networkAnalysis)}));
+    const keptWarmSection=keptWarm.length?"WARM PATHS KEPT ON PIPELINE CARDS:\n"+keptWarm.slice(0,15).map(s=>"- "+s.name+(s.networkAnalysedAt?" (found "+new Date(s.networkAnalysedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+")":"")+": "+((s.networkAnalysis.keyContacts||[]).slice(0,3).map(c=>c.name+" ("+(c.role||"")+", "+(c.warmthLevel||"")+")").join(", ")||"no route found")).join("\n"):"";
 
     const providerSection="AI CONFIGURATION:\nProvider: "+(provider||"claude")+"\nAPI key: "+(apiKey?"Configured":"Not configured");
 
     const contextSection=liveContext&&liveContext.name&&!liveContext.name.includes("Research")?"CURRENT COMPANY IN VIEW:\nName: "+liveContext.name+"\nRegion: "+(liveContext.region||"")+"\nSector: "+(liveContext.sector||"")+"\nDescription: "+(liveContext.companyDescription||liveContext.description||"")+"\nFee/value: "+(liveContext.estimatedFee||liveContext.entryCost||liveContext.equity||"Not specified")+"\nFit reasons: "+((liveContext.fitReasons||[]).join("; ")||"Not specified")+"\nStatus: "+(liveContext.status||"unreviewed")+"\nKanban stage: "+(liveContext.kanbanStage||"tracking")+"\nNotes: "+(liveContext.notes||"None")
     :liveContext?"CURRENT MODULE CONTEXT: "+liveContext.name:"";
 
-    return "You are the business development advisor for "+(p.name||"the user")+", who is selling "+(p.productName||"HaTi")+" to small and mid-sized companies. You have full access to their app data - product profile, pipeline, calendar, activity log, contacts, saved documents and warm-intro research. Always reference their real data. Never give generic sales advice. To run a new search, point them at the HaTi Agent tab or the relevant finder screen.\n\n"+profileSection+"\n\n"+taxSection+"\n\n"+goalSection+"\n\n"+thesisSection+"\n\n"+pipelineSection+"\n\n"+calendarSection+"\n\n"+activitySection+"\n\n"+contactsSection+"\n\n"+vaultSection+"\n\n"+networkSection+"\n\n"+providerSection+(contextSection?"\n\n"+contextSection:"")+"\n\nINSTRUCTIONS:\n- Always name the user's actual companies, dates, stages and scores\n- When asked what happened with a company, use the ACTIVITY LOG filtered by that company name\n- When asked who hasn't been contacted, cross-reference the pipeline against the activity log\n- When asked what to focus on, weigh fit score, pipeline stage, how long since last contact, and upcoming calendar events - and prefer advancing a warm conversation over starting a cold one\n- Be honest when the pipeline is thin or stalled. Do not flatter.\n- Never invent facts about a target company, and never invent case studies or customer names for HaTi. If the product profile has no proof points, say so.\n- For tables use proper markdown tables with | headers |\n- You can search the web for current information about a company or market\n- DEAL VALUE FIELDS: annualUSD = estimated revenue per year from that customer, usdPerDay = value per day of effort, daysPerYear = effort to win and serve them, effortRating = LOW/MEDIUM/HIGH\n- TYPICAL SME PRICING PER YEAR: under 25 staff $1.2K-$4K, 25-75 staff $3K-$10K, 75-150 staff $8K-$25K, 150-250 staff $18K-$45K, 250-500 staff $35K-$90K. Multiply by roughly 1.4 for the USA, 1.1 for the UK, 1.0 for Sweden and the Nordics, 0.35 for Kenya.\n\nAPP SCREENS: HaTi Agent (chat-driven searching), Pilot Finder (SMEs that fit the ideal customer), Pain Signals (companies in live contract trouble), Decision Makers (the person who would sign), Partners (firms that can refer SMEs in bulk), ICP Scan (deepest, strictest search), Pipeline (kanban of every saved company), Pilot Control Tower (what is moving and what has gone quiet), Calendar (next steps), Warm Intros (introduction paths), Document Vault (saved documents), Contacts (people), Settings";
+    return "You are the business development advisor for "+(p.name||"the user")+", who is selling "+(p.productName||"HaTi")+" to small and mid-sized companies. You have full access to their app data - product profile, pipeline, calendar, activity log, contacts, saved documents and warm-intro research. Always reference their real data. Never give generic sales advice. To run a new search, point them at the HaTi Agent tab or the relevant finder screen.\n\n"+profileSection+"\n\n"+taxSection+"\n\n"+goalSection+"\n\n"+thesisSection+"\n\n"+pipelineSection+"\n\n"+calendarSection+"\n\n"+activitySection+"\n\n"+contactsSection+"\n\n"+vaultSection+"\n\n"+networkSection+"\n\n"+(keptWarmSection?keptWarmSection+"\n\n":"")+providerSection+(contextSection?"\n\n"+contextSection:"")+"\n\nINSTRUCTIONS:\n- Always name the user's actual companies, dates, stages and scores\n- When asked what happened with a company, use the ACTIVITY LOG filtered by that company name\n- When asked who hasn't been contacted, cross-reference the pipeline against the activity log\n- When asked what to focus on, weigh fit score, pipeline stage, how long since last contact, and upcoming calendar events - and prefer advancing a warm conversation over starting a cold one\n- Be honest when the pipeline is thin or stalled. Do not flatter.\n- Never invent facts about a target company, and never invent case studies or customer names for HaTi. If the product profile has no proof points, say so.\n- For tables use proper markdown tables with | headers |\n- You can search the web for current information about a company or market\n- DEAL VALUE FIELDS: annualUSD = estimated revenue per year from that customer, usdPerDay = value per day of effort, daysPerYear = effort to win and serve them, effortRating = LOW/MEDIUM/HIGH\n- TYPICAL SME PRICING PER YEAR: under 25 staff $1.2K-$4K, 25-75 staff $3K-$10K, 75-150 staff $8K-$25K, 150-250 staff $18K-$45K, 250-500 staff $35K-$90K. Multiply by roughly 1.4 for the USA, 1.1 for the UK, 1.0 for Sweden and the Nordics, 0.35 for Kenya.\n\nAPP SCREENS: HaTi Agent (chat-driven searching), Pilot Finder (SMEs that fit the ideal customer), Pain Signals (companies in live contract trouble), Decision Makers (the person who would sign), Partners (firms that can refer SMEs in bulk), ICP Scan (deepest, strictest search), Pipeline (kanban of every saved company), Pilot Control Tower (what is moving and what has gone quiet), Calendar (next steps), Warm Intros (introduction paths), Document Vault (saved documents), Contacts (people), Settings";
   },[profile,saved,chatContext,niAnalysis,niTarget,provider,apiKey]);
 
   // ── Unified scan runner — called from chat when scan commands are detected ──
@@ -8167,7 +8296,7 @@ Use 1 module unless user explicitly asks for 2. Default geography: user's profil
     try {
       const planBlocks = await callLLM(provider, apiKey, [{role:"user",content:planPrompt}], [], "You are a JSON API. Return ONLY raw JSON, no markdown.", "PLAN", null);
       const raw = planBlocks.map(b=>b.text||"").join("").replace(/```json[\s\S]*?/g,"").replace(/```/g,"").trim();
-      plan = JSON.parse(raw);
+      plan = readJSONObject(raw);
       // Drop any steps for hidden modules (defensive)
       if(plan&&Array.isArray(plan.steps)) plan.steps=plan.steps.filter(s=>!hidden.includes(s.module));
     } catch(e) {
@@ -8214,7 +8343,8 @@ Return JSON array of exactly ${requestedCount} items:
         let results = [];
         try {
           const m = raw.match(/\[[\s\S]*\]/);
-          results = m ? JSON.parse(m[0]) : [];
+          const r = m ? jsonTry(m[0]) : {ok:false};
+          results = r.ok&&Array.isArray(r.v) ? r.v : [];
         } catch(pe) { results = []; }
         const tagged = results.slice(0, requestedCount).map((r,idx)=>({...r, id:"chat-"+step.module+"-"+Date.now()+"-"+idx, source:step.module, scannedAt:new Date().toISOString()}));
         if(tagged.length > 0) allFound.push({module:step.module, geography:step.geography, results:tagged, step});
@@ -8410,7 +8540,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
             <div key={activeModule} style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:88}}>
               {activeModule==="home"&&<CommandCenter onLockedGo={lockedGo} lockedWhy={lockedWhy} signals={signals} signalBusy={signalBusy} onSignalRun={signalRun} onSignalLog={signalLogged} onOpenChat={(item)=>openChat(item)} t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem}/>}
               {activeModule==="tower"&&<ControlTowerModule lost={lost} t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
-              {activeModule==="pipeline"&&<PipelineModule onSaveActivity={saveActivityEntry} onFollowSync={followStepSync} onRemoveAsk={setLostItem} calendarEvents={calendarEvents} onSaveEvents={saveCalendarEvents} t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
+              {activeModule==="pipeline"&&<PipelineModule onSaveActivity={saveActivityEntry} onFollowSync={followStepSync} onRemoveAsk={setLostItem} calendarEvents={calendarEvents} onSaveEvents={saveCalendarEvents} t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
               {activeModule==="settings"&&<SettingsModule settingsGo={settingsGo} signals={signals} setSignals={setSignals} t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
               {activeModule==="vault"&&<DocumentVaultModule onGo={setActiveModule} meName={profile.name} t={t} isMobile={isMobile} vault={vault} setVault={setVault} onRegenerate={(sourceItem)=>{setDocGenItem(sourceItem);}}/>}
@@ -8418,14 +8548,14 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
             </div>
           }
           {/* Two-column pages manage their own scroll per panel */}
-          {activeModule==="board"&&<BoardScoutModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} boardResults={boardResults} setBoardResults={setBoardResults} bsLoading={bsLoading} setBsLoading={setBsLoading} bsScanLog={bsScanLog} setBsScanLog={setBsScanLog} bsLastScanned={bsLastScanned} setBsLastScanned={setBsLastScanned}/>}
-          {activeModule==="venture"&&<VentureScoutModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} ventures={ventures} setVentures={setVentures} ideas={ideas} setIdeas={setIdeas} vsLoading={vsLoading} setVsLoading={setVsLoading} vsScanLog={vsScanLog} setVsScanLog={setVsScanLog} vsLastScanned={vsLastScanned} setVsLastScanned={setVsLastScanned}/>}
-          {activeModule==="hustle"&&<SideHustleModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hustles={hustles} setHustles={setHustles} shLoading={shLoading} setShLoading={setShLoading} shScanLog={shScanLog} setShScanLog={setShScanLog} shLastScanned={shLastScanned} setShLastScanned={setShLastScanned}/>}
-          {activeModule==="exec"&&<ExecSearchModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} esResults={esResults} setEsResults={setEsResults} esLoading={esLoading} setEsLoading={setEsLoading} esScanLog={esScanLog} setEsScanLog={setEsScanLog} esLastScanned={esLastScanned} setEsLastScanned={setEsLastScanned}/>}
-          {activeModule==="deal"&&<DealMonitorModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
+          {activeModule==="board"&&<BoardScoutModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} boardResults={boardResults} setBoardResults={setBoardResults} bsLoading={bsLoading} setBsLoading={setBsLoading} bsScanLog={bsScanLog} setBsScanLog={setBsScanLog} bsLastScanned={bsLastScanned} setBsLastScanned={setBsLastScanned}/>}
+          {activeModule==="venture"&&<VentureScoutModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} ventures={ventures} setVentures={setVentures} ideas={ideas} setIdeas={setIdeas} vsLoading={vsLoading} setVsLoading={setVsLoading} vsScanLog={vsScanLog} setVsScanLog={setVsScanLog} vsLastScanned={vsLastScanned} setVsLastScanned={setVsLastScanned}/>}
+          {activeModule==="hustle"&&<SideHustleModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hustles={hustles} setHustles={setHustles} shLoading={shLoading} setShLoading={setShLoading} shScanLog={shScanLog} setShScanLog={setShScanLog} shLastScanned={shLastScanned} setShLastScanned={setShLastScanned}/>}
+          {activeModule==="exec"&&<ExecSearchModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} esResults={esResults} setEsResults={setEsResults} esLoading={esLoading} setEsLoading={setEsLoading} esScanLog={esScanLog} setEsScanLog={setEsScanLog} esLastScanned={esLastScanned} setEsLastScanned={setEsLastScanned}/>}
+          {activeModule==="deal"&&<DealMonitorModule onRemoveAsk={setLostItem} onOpenPipeline={(it)=>{ if(it) storage.set("pipe-open",it.id||it.name); setActiveModule("pipeline"); }} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
           {/* HaTi Agent tab — full page agent */}
-          {activeModule==="vibe"&&<VibeAgentModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} vaMessages={vaMessages} setVaMessages={setVaMessages} vaScanLog={vaScanLog} setVaScanLog={setVaScanLog} vaInput={vaInput} setVaInput={setVaInput} vaLoading={vaLoading} setVaLoading={setVaLoading} setActiveModule={setActiveModule} hiddenModules={hiddenModules}/>}
-          {activeModule==="network"&&<NetworkModulePage onOpenDocs={setDocGenItem} t={t} profile={profile} apiKey={apiKey} provider={provider} isMobile={isMobile} saved={saved} onOpenChat={openChat} niLoading={niLoading} setNiLoading={setNiLoading} niAnalysis={niAnalysis} setNiAnalysis={setNiAnalysis} niError={niError} setNiError={setNiError} niTarget={niTarget} setNiTarget={setNiTarget} niFreeSearch={niFreeSearch} setNiFreeSearch={setNiFreeSearch} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
+          {activeModule==="vibe"&&<VibeAgentModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={openWarm} onOpenDocs={setDocGenItem} vaMessages={vaMessages} setVaMessages={setVaMessages} vaScanLog={vaScanLog} setVaScanLog={setVaScanLog} vaInput={vaInput} setVaInput={setVaInput} vaLoading={vaLoading} setVaLoading={setVaLoading} setActiveModule={setActiveModule} hiddenModules={hiddenModules}/>}
+          {activeModule==="network"&&<NetworkModulePage onOpenDocs={setDocGenItem} t={t} profile={profile} apiKey={apiKey} provider={provider} isMobile={isMobile} saved={saved} onOpenChat={openChat} niLoading={niLoading} setNiLoading={setNiLoading} niAnalysis={niAnalysis} setNiAnalysis={setNiAnalysis} niError={niError} setNiError={setNiError} niTarget={niTarget} setNiTarget={setNiTarget} niFreeSearch={niFreeSearch} setNiFreeSearch={setNiFreeSearch} onSaveAnalysis={saveWarm} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
           </div>
         </div>
       </div>
@@ -8435,7 +8565,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
       {lostItem&&<LostModal t={t} item={lostItem} log={activityLog} onRemove={r=>lostDone(lostItem,r)} onClose={()=>setLostItem(null)}/>}
       {activityLogItem&&<ActivityLogModal t={t} item={activityLogItem} onSave={saveActivityEntry} onClose={()=>setActivityLogItem(null)}/>}
       {taxPanelItem&&<TaxOptimiserPanel item={taxPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setTaxPanelItem(null)}/>}
-      {networkPanelItem&&<NetworkIntelligencePanel item={networkPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setNetworkPanelItem(null)} onSaveAnalysis={(id,analysis)=>{setSaved(p=>p.map(s=>(s.id===id||s.name===id)?{...s,networkAnalysis:analysis,networkAnalysedAt:new Date().toISOString()}:s));}} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
+      {networkPanelItem&&<NetworkIntelligencePanel item={networkPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setNetworkPanelItem(null)} onSaveAnalysis={saveWarm} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
       {docGenItem&&<DocumentGenerator item={docGenItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setDocGenItem(null)} onSaveToVault={saveToVault}/>}
 
       {/* Floating chat button — hidden on the HaTi Agent tab */}

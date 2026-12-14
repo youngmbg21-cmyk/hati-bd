@@ -40,3 +40,31 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 - Fixed: locked menu items and Home's "Start a search" cards did nothing when pressed and said why only on hover, without naming what was missing. A press now opens Settings on the first missing item; the hover names every missing item.
 - Fixed (Deep Check): the HaTi Agent's router sent a ChatGPT or Gemini key to Anthropic whenever a message was unclear (refused, so chat replies never came). The router now asks the chosen provider with its own key.
 - Fixed (Deep Check): a long web search that paused part-way ended the scan with half an answer; it now carries on. Answers have twice the room, and a cut-short answer is said in the log.
+
+## Warm Intros kept nothing (14 Dec 2026)
+- Fixed: on the Warm Intros page, pressing a Pipeline company always asked the AI again (paid, and a wait) and the answer was lost on leaving. The answer is now kept on the company's Pipeline card — the same place the card's pop-up already kept it — and shown at once with the day it was found; only "Look again" or a typed search asks again.
+- Fixed: pressing another company while one was still loading could draw the first company's answer under the second's name. Only the newest request now draws; the earlier answer is still kept on its own card.
+- Fixed: the card pop-up saved a search for a different typed target onto this card. Now it keeps only answers about the card's own company.
+- Changed: the page's "Save analysis" button (it saves a copy to the Document Vault) now reads "Save to Vault", as on Home.
+- Fixed (Deep Check): the "Warm intro" pop-up on the finder screens never saw a company's kept answer and kept nothing; every door to it now opens on the company's Pipeline card when it is in the Pipeline.
+- Fixed (Deep Check): a typed search for a Pipeline company ran without the company's details and replaced its better answer; it now runs with the card. Two cards whose names read alike could share one answer; a list press now uses its own card.
+- Fixed (Deep Check): pressing a company while "Look again" ran for it drew the old answer and lost the date; that press now waits. The "found" date reads the answer itself, so a sync does not drop it. The pop-up's "last run" date follows its newest answer.
+- Fixed (Deep Check): with no AI key, the error showed under the previous company's answer. The HaTi Agent read the target as "[object Object]" and never saw the kept answers; it now names the company and reads every kept answer on the cards.
+- Fixed: a warm-paths answer with no route found no longer raises a company's fit score; the Vault copy no longer stores the answer twice.
+
+## "Analysis failed: Unexpected token '\'" (14 Dec 2026)
+- Fixed: when the AI wrote a value with stray backslashes (\"cold\") or a trailing comma, Warm Intros, the Warm intro pop-up, Pilot readiness and both product-profile fillers gave up with "Analysis failed". One shared reader now repairs these small slips; if it still cannot read the answer it asks the AI once more to resend the same content cleanly, and says so plainly if that fails too. The finder screens' and the Agent's list readers use the same repairs (the Agent's scan used to show zero results silently).
+
+## Deep Check of the "not valid JSON" fix (14 Dec 2026)
+- Fixed: the error told people to "Press Look again", a button most of those screens do not have; Pilot readiness also told them to check their AI key when the key was fine. Each screen now gives its own way forward.
+- Fixed: an answer cut short at its length limit was sent back to the AI to "fix", which made it invent the missing end. A cut-short answer is now said as cut short, never retried (all three AI providers report it).
+- Fixed: a retry that came back about something else was accepted. It must now carry the fields the screen expects.
+- Fixed: the list searches (Pilot Finder, Partners, Decision Makers, Pain Signals, ICP Scan, Value, the weekly signal check, the Agent's scans) got the repairs but not the one retry. They now ask once more too.
+- Fixed: the Agent's two plan readers and its router used a bare reader, so a small slip silently dropped to the fallback plan. They now use the repairing reader.
+- Fixed: a value written as \"cold\" next to a correctly quoted sentence needed a retry; a narrower repair now fixes it on the spot.
+- Fixed: if the retry itself failed (busy, 429), the raw error showed with no word that it was a retry. It now says so.
+
+## Warm Intros: Highlights + signposts (14 Dec 2026, the owner's pick)
+- Built: the route line now carries a short label ("no confirmed link", or who the link runs through); the full route words sit under each person in Key contacts as "🔗 How to reach them", with "💡 Why them" beside; sections carry an emoji; the AI marks at most two key phrases a text in colour (green opening, amber timing, red caution, violet another way in) and names/numbers in bold. Old answers keep working (no colour, label from the first sentence).
+- Fixed on the way: the route sentence could only be read by hovering (cut off with "…" on the line). The printed page and "Copy" read the same words, with the marks drawn in print and taken out of copied text; the Agent reads plain words.
+- Deep Check fixes: route words after "no link" in the same sentence were lost from the screen (now kept under the person); marks inside marks showed raw; "Dr." and "e.g." split the first sentence; the odd "how, below" label is gone (old answers show their first sentence, every word kept below); a caution keeps its red before other colours; highlights print in colour; Copy and Print say "How to reach them" with the line's label; warmth badges line up; phone rows keep the badge beside the person; the AI is told never to nest marks.
