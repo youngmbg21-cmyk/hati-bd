@@ -1664,7 +1664,10 @@ const OpportunityCard = ({item,t,onSave,isSaved,onRemove,onStatusChange,onNoteCh
           {!inPipeline&&meta&&<div style={{color:t.textDim,fontSize:13,marginTop:2}}>{meta}</div>}
           {touch&&<div style={{fontSize:13,marginTop:4,color:touch.reply?ST.violet.fg:t.textDim}}>{touch.text}</div>}
           {pilotText&&<div style={{fontSize:13,marginTop:4,color:ST.green.fg}}>{pilotText}</div>}
-          {!inPipeline&&facts.map((e,i)=><div key={i} style={{marginTop:i?8:6}}><div style={{color:t.textMuted,fontSize:13.5,lineHeight:1.5}}>“{e.quote}”</div>{factFoot(e)}</div>)}
+          {!inPipeline&&facts.map((e,i)=><div key={i} style={{marginTop:i?8:6}}>{e.older
+            // An older result kept no words from the page: its one line is the AI's own summary, so no quote marks.
+            ?<div style={{color:t.textMuted,fontSize:13.5,lineHeight:1.5}}><span style={{color:t.textDim}}>AI's summary: </span>{e.quote}</div>
+            :<div style={{color:t.textMuted,fontSize:13.5,lineHeight:1.5}}>“{e.quote}”</div>}{factFoot(e)}</div>)}
           {!inPipeline&&ticks.length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:7}}>
             {ticks.map(([w,ok],i)=><span key={i} style={{fontSize:12,borderRadius:6,padding:"1px 7px",whiteSpace:"nowrap",background:ok?ST.green.bg:ST.amber.bg,color:ok?ST.green.fg:ST.amber.fg}}>{ok?"✓":"○"} {w}</span>)}
           </div>}
@@ -3257,7 +3260,7 @@ const PilotSheet = ({t, item, events, onSave, onSaveEvents, onEnd, onClose}) => 
   const who=[item.decisionMakerName||item.contactName,item.decisionMakerRole].filter(Boolean).join(", ");
   const endOf=(st,w)=>isoDay(new Date(st).getTime()+w*7*864e5-864e5);
   // The check-ins are Calendar events (one record); the sheet reads them.
-  const checkins=(events||[]).filter(e=>e.cardId===id&&e.pilotCheckin).sort((a,b)=>String(a.datetime).localeCompare(String(b.datetime)));
+  const checkins=(events||[]).filter(e=>e.cardId===id&&(e.pilotCheckin||/check-?in/i.test(e.notes||""))).sort((a,b)=>String(a.datetime).localeCompare(String(b.datetime)));
   const saveSetup=()=>{
     const gl=goals.map(x=>x.trim()).filter(Boolean).slice(0,3);
     const old=p0?p0.goals:[];
