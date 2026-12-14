@@ -1843,7 +1843,7 @@ const ScanLog = ({log,onClear,t}) => (
 );
 
 // ─── MODULE: PILOT FINDER (finds SMEs that fit the ideal customer) ────────────
-const BoardScoutModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const BoardScoutModule = ({onRemoveAsk,onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   boardResults,setBoardResults,
   bsLoading,setBsLoading,bsScanLog,setBsScanLog,bsLastScanned,setBsLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("bs-tab"); return (t==="board"||t==="saved")?t:"board"; });
@@ -1912,7 +1912,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"board"}]);
     setBoardResults(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("bs-results",r);return r;});
   };
-  const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
+  const removeOpp=(id)=>{ const it=(saved||[]).find(s=>s.id===id); if(onRemoveAsk&&it) onRemoveAsk(it); else setSaved(p=>p.filter(s=>s.id!==id)); };
   const removeResult=(id)=>{
     setBoardResults(p=>{const r=p.filter(s=>s.id!==id);storage.set("bs-results",r);return r;});
   };
@@ -1949,7 +1949,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
 };
 
 // ─── MODULE: PARTNERS & CHANNELS (organisations that can refer SMEs in bulk) ──
-const VentureScoutModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const VentureScoutModule = ({onRemoveAsk,onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   ventures,setVentures,ideas,setIdeas,
   vsLoading,setVsLoading,vsScanLog,setVsScanLog,vsLastScanned,setVsLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("vs-tab"); return t||"ventures"; });
@@ -2021,7 +2021,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
     setVentures(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("vs-results",r);return r;});
     setIdeas(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("vs-idea-results",r);return r;});
   };
-  const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
+  const removeOpp=(id)=>{ const it=(saved||[]).find(s=>s.id===id); if(onRemoveAsk&&it) onRemoveAsk(it); else setSaved(p=>p.filter(s=>s.id!==id)); };
   const removeResult=(id)=>{
     setVentures(p=>{const r=p.filter(s=>s.id!==id);storage.set("vs-results",r);return r;});
     setIdeas(p=>{const r=p.filter(s=>s.id!==id);storage.set("vs-idea-results",r);return r;});
@@ -2060,7 +2060,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
 const EXEC_FUNCTIONS = ["Legal & Compliance","Operations","Finance","Procurement","Commercial","General Management","HR & People","Risk","IT & Systems"];
 const EXEC_SCOPES = [{key:"country",label:"Country"},{key:"regional",label:"Regional"},{key:"divisional",label:"Divisional"},{key:"group",label:"Group / Global"}];
 
-const ExecSearchModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const ExecSearchModule = ({onRemoveAsk,onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   esResults,setEsResults,esLoading,setEsLoading,esScanLog,setEsScanLog,esLastScanned,setEsLastScanned}) => {
   const [tab,setTab]=useState(()=>storage.get("es-tab")||"roles");
   const [countries,setCountries]=useState(()=>storage.get("es-countries")||(profile.regions||[]).map(n=>ALL_COUNTRIES_FLAT.find(c=>c.name===n)?.code).filter(Boolean)||[]);
@@ -2137,7 +2137,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"exec"}]);
     setEsResults(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("es-results",r);return r;});
   };
-  const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
+  const removeOpp=(id)=>{ const it=(saved||[]).find(s=>s.id===id); if(onRemoveAsk&&it) onRemoveAsk(it); else setSaved(p=>p.filter(s=>s.id!==id)); };
   const removeResult=(id)=>setEsResults(p=>{const r=p.filter(s=>s.id!==id);storage.set("es-results",r);return r;});
   const updateNote=(id,notes)=>setSaved(p=>p.map(s=>s.id===id?{...s,notes}:s));
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setEsResults(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
@@ -2192,7 +2192,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
 };
 
 // ─── MODULE: PAIN SIGNALS (companies showing contract pain right now) ─────────
-const SideHustleModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const SideHustleModule = ({onRemoveAsk,onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   hustles,setHustles,shLoading,setShLoading,shScanLog,setShScanLog,shLastScanned,setShLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("sh-tab"); return t||"hustles"; });
   const [countries,setCountries]=useState(()=>storage.get("sh-countries")||(profile.regions||[]).map(n=>ALL_COUNTRIES_FLAT.find(c=>c.name===n)?.code).filter(Boolean)||[]);
@@ -2264,7 +2264,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"hustle"}]);
     setHustles(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("sh-results",r);return r;});
   };
-  const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
+  const removeOpp=(id)=>{ const it=(saved||[]).find(s=>s.id===id); if(onRemoveAsk&&it) onRemoveAsk(it); else setSaved(p=>p.filter(s=>s.id!==id)); };
   const removeResult=(id)=>setHustles(p=>{const r=p.filter(s=>s.id!==id);storage.set("sh-results",r);return r;});
   const updateNote=(id,notes)=>setSaved(p=>p.map(s=>s.id===id?{...s,notes}:s));
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setHustles(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
@@ -2302,7 +2302,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
 };
 
 // ─── MODULE: ICP SCAN (define the ideal customer, then hunt for matches) ──────
-const DealMonitorModule = ({onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
+const DealMonitorModule = ({onRemoveAsk,onOpenPipeline,t,apiKey,provider,profile,isMobile,saved,setSaved,onOpenChat,onOpenTax,onOpenNetwork,onOpenDocs,onSchedule,onLogActivity,activityLog,
   deals,setDeals,dmLoading,setDmLoading,dmScanLog,setDmScanLog,dmLastScanned,setDmLastScanned}) => {
   const [tab,setTab]=useState(()=>{ const t=storage.get("dm-tab"); return t||"deals"; });
   const [statusFilter,setStatusFilter]=useState("ALL");
@@ -2371,7 +2371,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
     setSaved(p=>[...p,{...item,savedAt:new Date().toISOString(),notes:"",source:"deal"}]);
     setDeals(p=>{const r=p.filter(s=>s.id!==item.id);storage.set("dm-results",r);return r;});
   };
-  const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
+  const removeOpp=(id)=>{ const it=(saved||[]).find(s=>s.id===id); if(onRemoveAsk&&it) onRemoveAsk(it); else setSaved(p=>p.filter(s=>s.id!==id)); };
   const removeResult=(id)=>setDeals(p=>{const r=p.filter(s=>s.id!==id);storage.set("dm-results",r);return r;});
   const updateNote=(id,notes)=>setSaved(p=>p.map(s=>s.id===id?{...s,notes}:s));
   const changeStatus=(item,status)=>{ if(tab==="saved") setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s)); else setDeals(p=>p.map(v=>v.id===item.id?{...v,status}:v)); };
@@ -3181,7 +3181,156 @@ const sourceLabel = (src) => {
   return map[src] || (src ? src.charAt(0).toUpperCase()+src.slice(1) : "Unknown");
 };
 
-const PipelineModule = ({t,saved:savedAll,setSaved,isMobile,onOpenChat,profile,apiKey,provider,onOpenTax,onOpenNetwork,onOpenDocs,onNavigateToSource,onSchedule,onLogActivity,activityLog,hiddenModules,onSaveActivity,onFollowSync}) => {
+
+// ─── WHY DID IT END? ─────────────────────────────────────────────────────────
+// Every way out of the Pipeline asks once, and the answer is kept for the Control Tower.
+const LOST_REASONS = ["No reply","No budget","Wrong timing","Chose a rival","Not a fit after all","Something else"];
+const LostModal = ({t, item, log, onRemove, onClose}) => {
+  const [reason,setReason]=useState(null); const [note,setNote]=useState(""); const [back,setBack]=useState(null);
+  useEffect(()=>{ const k=e=>{ if(e.key==="Escape") onClose(); }; window.addEventListener("keydown",k); return ()=>window.removeEventListener("keydown",k); },[onClose]);
+  const stage=(KANBAN_STAGES.find(k=>k.key===stageOf(item))||{}).label||"Identified";
+  const tl=touchLineOf(item,log);
+  const sub=["In "+stage+" for "+daysInStage(item)+(daysInStage(item)===1?" day":" days"), tl?tl.text.replace(/^\S+\s/,""):"no touches yet"].join(" · ");
+  const pilotEnd=item.pilot&&stageOf(item)==="decision";
+  return (
+    <div style={popBack(1000)} onClick={onClose}>
+      <div role="dialog" aria-label={"Remove "+item.name} style={{...popSheet(t,480),position:"relative",overflow:"hidden"}} onClick={e=>e.stopPropagation()}>
+        <Waves id="lost" style={{position:"absolute",left:0,right:0,top:0,height:34,width:"100%",opacity:.55,pointerEvents:"none"}}/>
+        <div style={{display:"flex",alignItems:"flex-start",gap:10,padding:"40px 22px 6px"}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontFamily:SERIF,fontSize:20,color:t.text,lineHeight:1.25}}>{pilotEnd?"End the pilot with "+item.name+"?":"Remove "+item.name+"?"}</div>
+            <div style={{fontSize:13,color:t.textDim,marginTop:3}}>{sub}</div>
+          </div>
+          <button onClick={onClose} aria-label="Close" style={popX(t)}>×</button>
+        </div>
+        <div style={{padding:"10px 22px 4px"}}>
+          <Lbl t={t}>Why did it end? One press, and it is remembered.</Lbl>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            {LOST_REASONS.map(r=><button key={r} onClick={()=>setReason(r)} aria-pressed={reason===r} style={chipOf(t,reason===r)}>{r}</button>)}
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"120px minmax(0,1fr)",gap:"0 12px",alignItems:"center",borderBottom:"1px solid "+t.border,padding:"12px 0 6px",marginTop:8}}>
+            <span style={{fontSize:13,color:t.textDim}}>A note</span>
+            <input value={note} onChange={e=>setNote(e.target.value)} placeholder='optional, e.g. "try again after their audit in May"' style={{border:"none",outline:"none",background:"transparent",color:t.text,fontSize:13.5,fontFamily:"inherit",minWidth:0}}/>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"120px minmax(0,1fr)",gap:"0 12px",alignItems:"center",padding:"10px 0 4px"}}>
+            <span style={{fontSize:13,color:t.textDim}}>Come back to it</span>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+              <button onClick={()=>setBack(back==="3m"?null:"3m")} aria-pressed={back==="3m"} style={chipOf(t,back==="3m")}>In 3 months</button>
+              <button onClick={()=>setBack(back==="never"?null:"never")} aria-pressed={back==="never"} style={chipOf(t,back==="never")}>Never</button>
+            </div>
+          </div>
+          <div style={{fontSize:12.5,color:t.textDim,lineHeight:1.45,minHeight:18}}>{back==="3m"?"A reminder goes in the Calendar for three months from today.":back==="never"?"Searches will not show it again.":""}</div>
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center",padding:"12px 22px 18px"}}>
+          <button onClick={()=>reason&&onRemove({reason,note:note.trim(),back})} disabled={!reason} title={reason?"":"Pick why it ended first"} style={{...btnOf(t,"black"),background:reason?ST.ruby.fg:(PAL.isLight?"#D1D1D6":t.border),cursor:reason?"pointer":"not-allowed"}}>{pilotEnd?"End the pilot":"Remove"}</button>
+          <button onClick={onClose} style={btnOf(t,"grey")}>Keep it</button>
+          {!reason&&<span style={{fontSize:12.5,color:t.textDim}}>Pick why it ended first</span>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── THE PILOT, AFTER THE YES ────────────────────────────────────────────────
+// Kept on the Pipeline card (item.pilot): when it runs, what success looks like, the check-ins.
+const GOAL_STATES = [["not","Not yet","gray"],["track","On track","amber"],["met","Met","green"]];
+const isoDay = (d) => { const x=new Date(d); const p=n=>String(n).padStart(2,"0"); return x.getFullYear()+"-"+p(x.getMonth()+1)+"-"+p(x.getDate()); };
+const pilotWeek = (p) => { if(!p||!p.start) return null; const w=Math.floor((Date.now()-new Date(p.start))/(7*864e5))+1; return Math.max(0,Math.min(p.weeks||8,w)); };
+const pilotLine = (p) => { if(!p) return null; if(p.outcome==="paying") return "Turned into a paying customer"; const w=pilotWeek(p); const met=(p.goals||[]).filter(g=>g.state==="met").length;
+  return (w<1?"Starts "+new Date(p.start).toLocaleDateString("en-GB",{day:"numeric",month:"short"}):"Week "+w+" of "+(p.weeks||8))+((p.goals||[]).length?" · "+met+" of "+p.goals.length+" goals met":""); };
+const PilotSheet = ({t, item, events, onSave, onSaveEvents, onEnd, onClose}) => {
+  const p0=item.pilot||null;
+  const [edit,setEdit]=useState(!p0);
+  const [start,setStart]=useState(p0?p0.start:isoDay(Date.now()));
+  const [weeks,setWeeks]=useState(p0?p0.weeks:8);
+  const [goals,setGoals]=useState(()=>p0?p0.goals.map(g=>g.text):["","",""]);
+  const [every,setEvery]=useState(p0?p0.every||3:3);
+  const [logOpen,setLogOpen]=useState(false); const [logNote,setLogNote]=useState("");
+  useEffect(()=>{ const k=e=>{ if(e.key==="Escape") onClose(); }; window.addEventListener("keydown",k); return ()=>window.removeEventListener("keydown",k); },[onClose]);
+  const id=item.id||item.name;
+  const who=[item.decisionMakerName||item.contactName,item.decisionMakerRole].filter(Boolean).join(", ");
+  const endOf=(st,w)=>isoDay(new Date(st).getTime()+w*7*864e5-864e5);
+  // The check-ins are Calendar events (one record); the sheet reads them.
+  const checkins=(events||[]).filter(e=>e.cardId===id&&e.pilotCheckin).sort((a,b)=>String(a.datetime).localeCompare(String(b.datetime)));
+  const saveSetup=()=>{
+    const gl=goals.map(x=>x.trim()).filter(Boolean).slice(0,3);
+    const old=p0?p0.goals:[];
+    const pilot={...(p0||{}),start,weeks:Number(weeks)||8,every:Number(every)||3,end:endOf(start,Number(weeks)||8),goals:gl.map(text=>({text,state:(old.find(g=>g.text===text)||{}).state||"not"})),agreedAt:(p0&&p0.agreedAt)||new Date().toISOString()};
+    // Check-ins: every N weeks while it runs, the last one the decision. Done ones stay; open ones are laid again.
+    const keep=(events||[]).filter(e=>!(e.cardId===id&&e.pilotCheckin&&!e.completed));
+    const add=[]; const W=pilot.weeks, N=pilot.every;
+    for(let w=N; w<W; w+=N) add.push({w,last:false});
+    add.push({w:W,last:true});
+    const evs=add.filter(x=>new Date(start).getTime()+x.w*7*864e5>Date.now()-864e5).map((x,i)=>({id:"pc-"+Date.now()+"-"+i,cardId:id,cardName:item.name,cardSource:item.source||"board",cardRegion:item.region||"",cardSector:item.sector||"",actionType:"meeting",
+      datetime:dayTimeLocal(new Date(start).getTime()+(x.last?x.w*7-1:x.w*7)*864e5,10),notes:x.last?"Pilot ends: the decision":"Pilot check-in, week "+x.w,reminder:false,reminded:false,completed:false,pilotCheckin:true,createdAt:new Date().toISOString()}));
+    onSaveEvents([...keep,...evs]); onSave(pilot); setEdit(false);
+  };
+  const cycle=(i)=>{ const order=GOAL_STATES.map(g=>g[0]); onSave({...p0,goals:p0.goals.map((g,j)=>j===i?{...g,state:order[(order.indexOf(g.state)+1)%order.length]}:g)}); };
+  const logCheckin=()=>{ const open=checkins.find(e=>!e.completed); const note=logNote.trim();
+    if(open) onSaveEvents((events||[]).map(e=>e.id===open.id?{...e,completed:true,doneNote:note,doneAt:new Date().toISOString()}:e));
+    else onSaveEvents([...(events||[]),{id:"pc-"+Date.now(),cardId:id,cardName:item.name,cardSource:item.source||"board",actionType:"meeting",datetime:dayTimeLocal(Date.now(),new Date().getHours()),notes:"Pilot check-in",completed:true,doneNote:note,doneAt:new Date().toISOString(),pilotCheckin:true,createdAt:new Date().toISOString()}]);
+    setLogOpen(false); setLogNote(""); };
+  const row=(k,v)=><div style={{display:"grid",gridTemplateColumns:"110px minmax(0,1fr)",gap:"0 12px",alignItems:"baseline",padding:"8px 0",borderBottom:"1px solid "+t.border}}><span style={{fontSize:13,color:t.textDim}}>{k}</span><div style={{fontSize:13.5,color:t.text,minWidth:0}}>{v}</div></div>;
+  const fld={border:"none",borderBottom:"1px solid "+t.border,outline:"none",background:"transparent",color:t.text,fontSize:13.5,fontFamily:"inherit",padding:"4px 0",minWidth:0};
+  const fmt=d=>new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+  const w=pilotWeek(p0);
+  return (
+    <div style={popBack(1000)} onClick={onClose}>
+      <div role="dialog" aria-label={item.name+", the pilot"} style={{...popSheet(t,560),position:"relative",overflow:"hidden",display:"flex",flexDirection:"column",maxHeight:"calc(100vh - 32px)"}} onClick={e=>e.stopPropagation()}>
+        <Waves id="pilot" style={{position:"absolute",left:0,right:0,top:0,height:34,width:"100%",opacity:.55,pointerEvents:"none"}}/>
+        <div style={{display:"flex",alignItems:"flex-start",gap:10,padding:"40px 22px 8px",flexShrink:0}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontFamily:SERIF,fontSize:20,color:t.text,lineHeight:1.25}}>{item.name}, the pilot</div>
+            <div style={{fontSize:13,color:t.textDim,marginTop:3}}>{p0?"Agreed "+new Date(p0.agreedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+(who?" with "+who:""):"Set out what the pilot is, and how you will both know it worked"}</div>
+          </div>
+          {p0&&!edit&&<button onClick={()=>setEdit(true)} style={{...btnOf(t,"quiet"),marginTop:4}}>Change</button>}
+          <button onClick={onClose} aria-label="Close" style={popX(t)}>×</button>
+        </div>
+        <div style={{padding:"4px 22px 8px",overflowY:"auto",minHeight:0}}>
+          {edit?<>
+            {row("Starts",<input type="date" value={start} onChange={e=>setStart(e.target.value)} style={fld}/>)}
+            {row("Runs for",<span><input type="number" min="1" max="52" value={weeks} onChange={e=>setWeeks(Math.max(1,Math.min(52,parseInt(e.target.value,10)||1)))} style={{...fld,width:44}}/> weeks · ends {fmt(endOf(start,Number(weeks)||8))}</span>)}
+            {row("Check in every",<span><input type="number" min="1" max="12" value={every} onChange={e=>setEvery(Math.max(1,Math.min(12,parseInt(e.target.value,10)||1)))} style={{...fld,width:44}}/> weeks · they go in the Calendar</span>)}
+            <div style={{fontSize:13,color:t.textDim,margin:"14px 0 2px"}}>What success looks like{who?", agreed with "+(item.decisionMakerName||item.contactName):""}</div>
+            {goals.map((g,i)=><input key={i} value={g} onChange={e=>setGoals(a=>a.map((x,j)=>j===i?e.target.value:x))} placeholder={["e.g. All 40 store leases loaded into HaTi","e.g. A renewal alert for every lease due next year","e.g. The legal team uses it each week"][i]} style={{...fld,display:"block",width:"100%",boxSizing:"border-box",padding:"8px 0"}}/>)}
+          </>:<>
+            {row("Runs",<span>{fmt(p0.start)} to {fmt(p0.end)} <span style={{color:t.textDim}}>· {w<1?"not started":"week "+w+" of "+p0.weeks}</span></span>)}
+            {p0.outcome==="paying"&&row("Outcome",<Badge tone="green">Turned into a paying customer</Badge>)}
+            <div style={{fontSize:13,color:t.textDim,margin:"14px 0 2px"}}>What success looks like{who?", agreed with "+(item.decisionMakerName||item.contactName):""}</div>
+            {p0.goals.length===0&&<div style={{fontSize:13.5,color:t.textDim,padding:"6px 0"}}>No goals written yet. <button onClick={()=>setEdit(true)} style={{...btnOf(t,"link"),fontSize:13}}>Write them</button></div>}
+            {p0.goals.map((g,i)=>{ const st=GOAL_STATES.find(x=>x[0]===g.state)||GOAL_STATES[0]; return (
+              <div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderBottom:"1px solid "+t.border}}>
+                <span style={{flex:1,minWidth:0,fontSize:13.5,color:t.text}}>{g.text}</span>
+                <button onClick={()=>cycle(i)} title="Press to change" style={{...btn0,background:"transparent",padding:0}}><Badge tone={st[2]}>{st[1]}</Badge></button>
+              </div>); })}
+            <div style={{fontSize:13,color:t.textDim,margin:"14px 0 2px"}}>Check-ins</div>
+            {checkins.length===0&&<div style={{fontSize:13.5,color:t.textDim,padding:"6px 0"}}>None planned.</div>}
+            {checkins.map(e=>row(new Date(e.datetime).toLocaleDateString("en-GB",{day:"numeric",month:"short"}),e.completed?<span>✓ Done{e.doneNote?<span style={{color:t.textDim}}> · “{e.doneNote}”</span>:null}</span>:<span style={{color:t.textDim}}>in the Calendar{/ends/.test(e.notes||"")?" · then the decision":""}</span>))}
+            {logOpen&&<div style={{marginTop:12}}>
+              <input autoFocus value={logNote} onChange={e=>setLogNote(e.target.value)} placeholder='What happened? e.g. "Leases loaded, two in Bergen missing"' style={{...fld,display:"block",width:"100%",boxSizing:"border-box"}}/>
+              <div style={{display:"flex",gap:8,marginTop:8}}><button onClick={logCheckin} style={btnOf(t,"black")}>Save the check-in</button><button onClick={()=>setLogOpen(false)} style={btnOf(t,"quiet")}>Cancel</button></div>
+            </div>}
+          </>}
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center",padding:"12px 22px 18px",borderTop:"1px solid "+t.border,flexShrink:0,flexWrap:"wrap"}}>
+          {edit?<>
+            <button onClick={saveSetup} disabled={!start} style={btnOf(t,"black")}>Save the pilot</button>
+            <button onClick={()=>p0?setEdit(false):onClose()} style={btnOf(t,"grey")}>Cancel</button>
+          </>:<>
+            {!logOpen&&<button onClick={()=>setLogOpen(true)} style={btnOf(t,"black")}>Log a check-in</button>}
+            {p0.outcome!=="paying"
+              ?<button onClick={()=>onSave({...p0,outcome:"paying",payingAt:new Date().toISOString()})} style={btnOf(t,"grey")}>Turned into a paying customer</button>
+              :<button onClick={()=>onSave({...p0,outcome:null,payingAt:null})} style={btnOf(t,"quiet")}>Undo paying</button>}
+            <span style={{marginLeft:"auto"}}/>
+            <button onClick={onEnd} style={btnOf(t,"quiet")}>Ended without a deal</button>
+          </>}
+        </div>
+      </div>
+    </div>
+  );
+};
+const PipelineModule = ({t,saved:savedAll,setSaved,isMobile,onOpenChat,profile,apiKey,provider,onOpenTax,onOpenNetwork,onOpenDocs,onNavigateToSource,onSchedule,onLogActivity,activityLog,hiddenModules,onSaveActivity,onFollowSync,onRemoveAsk,calendarEvents,onSaveEvents}) => {
+  const [pilotId,setPilotId]=useState(null);
   // The outreach panel: a press on a card opens it over the right of the board. Home's rows can ask for one by name.
   const [panelId,setPanelId]=useState(()=>{ const v=storage.get("pipe-open"); if(v) storage.del("pipe-open"); return v||null; });
   const hidden=hiddenModules||[];
@@ -3254,7 +3403,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
     setSaved(p=>p.map(s=>s.id===itemId?withStageChange(s,stage):s));
   };
 
-  const removeOpp=(id)=>setSaved(p=>p.filter(s=>s.id!==id));
+  const removeOpp=(id)=>{ const it=(saved||[]).find(s=>s.id===id); if(onRemoveAsk&&it) onRemoveAsk(it); else setSaved(p=>p.filter(s=>s.id!==id)); };
   const updateNote=(id,notes)=>setSaved(p=>p.map(s=>s.id===id?{...s,notes}:s));
   const changeStatus=(item,status)=>setSaved(p=>p.map(s=>s.id===item.id?{...s,status}:s));
 
@@ -3273,8 +3422,6 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
 
   // The next step for each card: its earliest open calendar event (nothing guessed).
   const calEvents=(()=>{try{return storage.get("oos-calendar-events")||[];}catch{return [];}})();
-  // The bin asks once in place before a company leaves the Pipeline.
-  const [armRm,setArmRm]=useState(null);
   const nextStepOf=(item)=>{
     const id=item.id||item.name;
     const ev=calEvents.filter(e=>e.cardId===id&&!e.completed&&e.datetime).sort((a,b)=>String(a.datetime).localeCompare(String(b.datetime)))[0];
@@ -3321,7 +3468,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
         return <div style={{...sheetOf(t),flexShrink:0,marginBottom:12,padding:"10px 14px",display:"grid",gridTemplateColumns:"auto minmax(0,1fr)",gap:"0 14px",alignItems:"center"}}>
           <Ring pct={pct} size={44} label={signed+"/"+target} t={t}/>
           <div style={{minWidth:0}}>
-            <div style={{fontSize:13.5,color:t.textMuted}}><span style={{fontWeight:500,color:t.text}}>{profile.goalLabel||"Signed pilots"}{profile.goalYear?", "+profile.goalYear:""}</span> · {signed} signed · {pilotsInPipeline} agreed in pipeline · {inConversation} in conversation · {remaining} to go</div>
+            <div style={{fontSize:13.5,color:t.textMuted}}><span style={{fontWeight:500,color:t.text}}>{profile.goalLabel||"Signed pilots"}{profile.goalYear?", "+profile.goalYear:""}</span> · {signed} signed · {pilotsInPipeline} agreed in pipeline · {inConversation} in conversation · {remaining} to go · <span style={{color:t.text}}>{saved.filter(c=>c.pilot&&c.pilot.outcome==="paying").length} turned paying</span></div>
             <div title={"Signed "+signed+" · agreed, not yet signed "+pilotsInPipeline} style={{height:6,borderRadius:3,background:PAL.isLight?"#ECECF0":t.border,overflow:"hidden",position:"relative",marginTop:5}}>
               <div style={{position:"absolute",left:0,top:0,height:"100%",background:ST.green.dot,width:pct+"%"}}/>
               {agreedPct>0&&<div style={{position:"absolute",left:pct+"%",top:0,height:"100%",background:PAL.isLight?"#B5CDC1":t.gold+"60",width:agreedPct+"%"}}/>}
@@ -3330,6 +3477,10 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
         </div>;
       })()}
 
+      {(()=>{ const it=pilotId&&savedAll.find(c=>(c.id||c.name)===pilotId); if(!it) return null;
+        return <PilotSheet key={pilotId} t={t} item={it} events={calendarEvents} onSaveEvents={evs=>onSaveEvents&&onSaveEvents(evs)}
+          onSave={pilot=>setSaved(p=>p.map(c=>(c.id||c.name)===pilotId?{...c,pilot}:c))}
+          onEnd={()=>{ setPilotId(null); onRemoveAsk&&onRemoveAsk(it); }} onClose={()=>setPilotId(null)}/>; })()}
       {(()=>{ const it=panelId&&savedAll.find(c=>(c.id||c.name)===panelId); if(!it) return null;
         const who=buyerFirst(it)||"the buyer"; const product=(profile&&profile.productName)||"HaTi";
         const ask=(o)=>o.state==="answer"
@@ -3372,7 +3523,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                       <div key={item.id} draggable
                         onDragStart={e=>handleDragStart(e,item)}
                         onDragEnd={handleDragEnd}
-                        onClick={e=>{ if(e.target.closest("button,a,input")) return; setPanelId(item.id||item.name); }}
+                        onClick={e=>{ if(e.target.closest("button,a,input")) return; if(stage.key==="decision") setPilotId(item.id||item.name); else setPanelId(item.id||item.name); }}
                         style={{background:t.card,border:"1px solid "+(panelId===(item.id||item.name)?ST.green.dot:t.border),borderRadius:9,cursor:"pointer",padding:"10px 11px",fontSize:13,opacity:dragItem?.id===item.id?0.4:1,boxShadow:PAL.isLight?"0 1px 2px rgba(0,0,0,.03)":"none",minWidth:0}}>
                         <div style={{display:"flex",gap:9,alignItems:"center",minWidth:0}}>
                           <Mono name={item.name} sm/>
@@ -3386,6 +3537,9 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                           <span style={{minWidth:0,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",lineHeight:1.4}} title={nx.text}>{nx.text}</span>
                           {dIn!=null&&<small style={{marginLeft:"auto",color:PAL.isLight?"#8E8E93":t.textDim,fontSize:12,whiteSpace:"nowrap",flexShrink:0}}>{dIn}d here</small>}
                         </div>
+                        {stage.key==="decision"&&(item.pilot
+                          ?<div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap",fontSize:12.5,color:item.pilot.outcome==="paying"?ST.green.fg:t.textMuted,background:PAL.isLight?ST.green.bg:t.input,borderRadius:6,padding:"4px 8px",margin:"-2px 0 8px"}}>{pilotLine(item.pilot).split(" · ").map((x,i)=><span key={i} style={{whiteSpace:"nowrap"}}>{x}</span>)}</div>
+                          :<button onClick={()=>setPilotId(item.id||item.name)} style={{...btnOf(t,"link"),fontSize:12.5,margin:"-2px 0 8px",display:"block"}}>Set up the pilot</button>)}
                         <div style={{display:"flex",alignItems:"center",marginBottom:8}} role="group" aria-label="Move to stage">
                           {KANBAN_STAGES.map((s2,i)=>{
                             const done=i<si, cur=i===si;
@@ -3398,13 +3552,8 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                         </div>
                         <div style={{display:"flex",gap:12,alignItems:"center",borderTop:"1px solid "+t.border,paddingTop:7}}>
                           <button onClick={()=>onOpenChat(item)} style={{...btnOf(t,"link"),fontSize:12.5}}>Research</button>
-                          {onSchedule&&armRm!==item.id&&<button onClick={()=>onSchedule(item)} style={{...btnOf(t,"link"),fontSize:12.5,whiteSpace:"nowrap"}}>{kCount>0?"Scheduled · "+kCount:"Schedule"}</button>}
-                          {armRm===item.id
-                            ? <span style={{marginLeft:"auto",display:"inline-flex",gap:10,alignItems:"center"}}>
-                                <button onClick={()=>{removeOpp(item.id);setArmRm(null);}} style={{...btnOf(t,"link"),fontSize:12.5,color:ST.ruby.fg,textDecorationColor:ST.ruby.dot}}>Remove</button>
-                                <button onClick={()=>setArmRm(null)} style={{...btnOf(t,"quiet"),fontSize:12.5}}>Keep</button>
-                              </span>
-                            : <button onClick={()=>setArmRm(item.id)} title="Remove from Pipeline" aria-label={"Remove "+item.name+" from Pipeline"} style={{...btn0,background:"transparent",padding:2,marginLeft:"auto",color:t.textDim,display:"inline-flex"}}><Ic.Trash2 size={13}/></button>}
+                          {onSchedule&&<button onClick={()=>onSchedule(item)} style={{...btnOf(t,"link"),fontSize:12.5,whiteSpace:"nowrap"}}>{kCount>0?"Scheduled · "+kCount:"Schedule"}</button>}
+                          {<button onClick={()=>removeOpp(item.id)} title="Remove from Pipeline" aria-label={"Remove "+item.name+" from Pipeline"} style={{...btn0,background:"transparent",padding:2,marginLeft:"auto",color:t.textDim,display:"inline-flex"}}><Ic.Trash2 size={13}/></button>}
                         </div>
                       </div>
                     );
@@ -4375,7 +4524,7 @@ ${htmlLines}
 };
 
 // ─── MODULE: CONTROL TOWER ────────────────────────────────────────────────────
-const ControlTowerModule = ({t, isMobile, saved:savedAll, activityLog, contacts, calendarEvents, setActiveModule, hiddenModules, profile, onOpenChat, onOpenDocs}) => {
+const ControlTowerModule = ({lost, t, isMobile, saved:savedAll, activityLog, contacts, calendarEvents, setActiveModule, hiddenModules, profile, onOpenChat, onOpenDocs}) => {
   const hidden = hiddenModules||[];
   const saved = React.useMemo(()=>(savedAll||[]).filter(s=>!hidden.includes(s.source)),[savedAll,hidden]);
   const f = React.useMemo(()=>buildFunnel(saved),[saved]);
@@ -4642,6 +4791,53 @@ const ControlTowerModule = ({t, isMobile, saved:savedAll, activityLog, contacts,
                   <span style={{color:wins[src]?ST.green.fg:t.textDim,minWidth:14,textAlign:"right",fontVariantNumeric:"tabular-nums"}}>{wins[src]||0}</span>
                 </div>
               ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ── WHY WE LOST THEM · PILOTS, AFTER THE YES ── */}
+      {(()=>{
+        const since=Date.now()-90*864e5;
+        const recent=(lost||[]).filter(l=>new Date(l.lostAt).getTime()>=since);
+        const by={}; recent.forEach(l=>{ (by[l.reason]=by[l.reason]||[]).push(l); });
+        const rows=Object.entries(by).sort((a,b)=>b[1].length-a[1].length);
+        const max=rows.length?rows[0][1].length:1;
+        const stageMost=(ls)=>{ const c={}; ls.forEach(l=>{c[l.stage]=(c[l.stage]||0)+1;}); const k=Object.entries(c).sort((a,b)=>b[1]-a[1])[0]; return k?((KANBAN_STAGES.find(x=>x.key===k[0])||{}).label||k[0]):""; };
+        const pilots=saved.filter(c=>c.pilot);
+        const lostPilots=(lost||[]).filter(l=>l.wasPilot).length;
+        const paying=pilots.filter(c=>c.pilot.outcome==="paying").length;
+        const allPilots=pilots.length+lostPilots;
+        const running=pilots.filter(c=>c.pilot.outcome!=="paying");
+        return (
+          <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:12}}>
+            <div style={sheetOf(t,{padding:"12px 16px"})}>
+              <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:10,marginBottom:8,flexWrap:"wrap"}}>
+                <span style={s.label}>Why we lost them</span>
+                <span style={s.meta}>last 90 days · {recent.length} {recent.length===1?"lead":"leads"}</span>
+              </div>
+              {rows.length===0?<div style={{...s.meta,padding:"6px 0"}}>Nothing removed in the last 90 days. When you remove a company, the reason you pick is counted here.</div>:<>
+                {rows.map(([r,ls],i)=><div key={r} style={{display:"grid",gridTemplateColumns:isMobile?"110px minmax(40px,1fr) 22px":"120px minmax(40px,1fr) 22px 170px",gap:10,alignItems:"center",fontSize:13,padding:"3px 0"}}>
+                  <span style={{color:t.textMuted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r}</span>
+                  <span style={{height:6,borderRadius:3,background:PAL.isLight?"#ECECF0":t.border,overflow:"hidden"}}><span style={{display:"block",height:"100%",borderRadius:3,width:Math.round(ls.length/max*100)+"%",background:i?ST.gray.dot:ST.ruby.dot}}/></span>
+                  <span style={{color:t.text,textAlign:"right",fontVariantNumeric:"tabular-nums"}}>{ls.length}</span>
+                  {!isMobile&&<span style={{...s.meta,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>mostly at {stageMost(ls)}</span>}
+                </div>)}
+                <div style={{...s.meta,borderTop:"1px solid "+t.border,marginTop:10,paddingTop:9,display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}><Badge tone="ruby">Most lost to {rows[0][0].toLowerCase()}</Badge><span>{rows[0][1].length} of {recent.length} ended this way.</span></div>
+              </>}
+            </div>
+            <div style={sheetOf(t,{padding:"12px 16px"})}>
+              <span style={s.label}>Pilots, after the yes</span>
+              {allPilots===0?<div style={{...s.meta,padding:"8px 0"}}>No pilot set up yet. On a Pilot agreed card, press Set up the pilot.</div>:<>
+                <div style={{display:"flex",gap:16,alignItems:"center",margin:"12px 0"}}>
+                  <Ring pct={Math.round(paying/allPilots*100)} size={60} label={paying+"/"+allPilots} color={ST.green.dot} t={t}/>
+                  <div style={{minWidth:0}}>
+                    <div style={{fontSize:14,fontWeight:500,color:t.text}}>{paying} of {allPilots} {allPilots===1?"pilot":"pilots"} turned paying</div>
+                    {running.slice(0,2).map(c=><div key={c.id||c.name} style={{...s.meta,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.name} · {pilotLine(c.pilot).toLowerCase().replace(/^week/,"week")}</div>)}
+                  </div>
+                </div>
+                <div style={s.meta}>Shows how many agreed pilots went on to pay{lostPilots?"; "+lostPilots+" ended without a deal":""}.</div>
+              </>}
             </div>
           </div>
         );
@@ -7608,6 +7804,21 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
   };
   useEffect(()=>{ if(signals.on&&apiKey&&signals.week!==weekKeyOf(new Date())) signalRun(); },[signals.on,apiKey]);
   const signalLogged=(sg)=>{ saveActivityEntry({id:"al-"+Date.now(),pipelineCardId:sg.cardId,pipelineCardName:sg.name,actionType:"note",note:"News: “"+sg.quote+"” "+sg.url,outcome:"neutral",how:"logged",loggedAt:new Date().toISOString()}); setSignals(p=>({...p,results:(p.results||[]).filter(x=>x.id!==sg.id)})); };
+  // ── Why did it end? Every Remove asks once; the answers feed the Control Tower ──
+  const [lost,setLostRaw]=useState(()=>storage.get("oos-lost")||[]);
+  const [lostItem,setLostItem]=useState(null);
+  const lostDone=(item,{reason,note,back})=>{
+    const id=item.id||item.name;
+    const rec={id:"lo-"+Date.now(),cardId:id,name:item.name,region:item.region||"",source:item.source||"",stage:stageOf(item),reason,note,back:back||null,wasPilot:!!item.pilot,lostAt:new Date().toISOString()};
+    setLostRaw(p=>{const n=[...p,rec]; storage.set("oos-lost",n); return n;});
+    setSaved(p=>p.filter(c=>(c.id||c.name)!==id));
+    // Its open Calendar steps go with it (done ones stay as history).
+    let evs=(storage.get("oos-calendar-events")||[]).filter(e=>!(e.cardId===id&&!e.completed));
+    if(back==="3m"){ const d=new Date(); d.setMonth(d.getMonth()+3); evs=[...evs,{id:"cb-"+Date.now(),cardId:id,cardName:item.name,cardSource:item.source||"board",cardRegion:item.region||"",cardSector:item.sector||"",actionType:"research",datetime:dayTimeLocal(d.toISOString()),notes:"Come back to "+item.name+(note?" · "+note:""),reminder:false,reminded:false,completed:false,createdAt:new Date().toISOString()}]; }
+    saveCalendarEvents(evs);
+    if(back==="never"){ const sk=storage.get("oos-skipped")||[]; const k=leadKeyOf(item); if(!sk.includes(k)) storage.set("oos-skipped",[...sk,k]); }
+    setLostItem(null);
+  };
   afterTouchRef.current=(entry,log)=>{ if(!isStepTouch(entry)&&entry.actionType!=="reply") return; followStepSync(saved.find(c=>(c.id||c.name)===entry.pipelineCardId),log); };
   const [activityLogItem, setActivityLogItem] = useState(null);
 
@@ -8147,8 +8358,8 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
           {(activeModule==="home"||activeModule==="tower"||activeModule==="settings"||activeModule==="pipeline"||activeModule==="calendar"||activeModule==="vault"||activeModule==="contacts")&&
             <div key={activeModule} style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:88}}>
               {activeModule==="home"&&<CommandCenter signals={signals} signalBusy={signalBusy} onSignalRun={signalRun} onSignalLog={signalLogged} onOpenChat={(item)=>openChat(item)} t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem}/>}
-              {activeModule==="tower"&&<ControlTowerModule t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
-              {activeModule==="pipeline"&&<PipelineModule onSaveActivity={saveActivityEntry} onFollowSync={followStepSync} t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
+              {activeModule==="tower"&&<ControlTowerModule lost={lost} t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
+              {activeModule==="pipeline"&&<PipelineModule onSaveActivity={saveActivityEntry} onFollowSync={followStepSync} onRemoveAsk={setLostItem} calendarEvents={calendarEvents} onSaveEvents={saveCalendarEvents} t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
               {activeModule==="settings"&&<SettingsModule signals={signals} setSignals={setSignals} t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
               {activeModule==="vault"&&<DocumentVaultModule onGo={setActiveModule} meName={profile.name} t={t} isMobile={isMobile} vault={vault} setVault={setVault} onRegenerate={(sourceItem)=>{setDocGenItem(sourceItem);}}/>}
@@ -8156,11 +8367,11 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
             </div>
           }
           {/* Two-column pages manage their own scroll per panel */}
-          {activeModule==="board"&&<BoardScoutModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} boardResults={boardResults} setBoardResults={setBoardResults} bsLoading={bsLoading} setBsLoading={setBsLoading} bsScanLog={bsScanLog} setBsScanLog={setBsScanLog} bsLastScanned={bsLastScanned} setBsLastScanned={setBsLastScanned}/>}
-          {activeModule==="venture"&&<VentureScoutModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} ventures={ventures} setVentures={setVentures} ideas={ideas} setIdeas={setIdeas} vsLoading={vsLoading} setVsLoading={setVsLoading} vsScanLog={vsScanLog} setVsScanLog={setVsScanLog} vsLastScanned={vsLastScanned} setVsLastScanned={setVsLastScanned}/>}
-          {activeModule==="hustle"&&<SideHustleModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hustles={hustles} setHustles={setHustles} shLoading={shLoading} setShLoading={setShLoading} shScanLog={shScanLog} setShScanLog={setShScanLog} shLastScanned={shLastScanned} setShLastScanned={setShLastScanned}/>}
-          {activeModule==="exec"&&<ExecSearchModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} esResults={esResults} setEsResults={setEsResults} esLoading={esLoading} setEsLoading={setEsLoading} esScanLog={esScanLog} setEsScanLog={setEsScanLog} esLastScanned={esLastScanned} setEsLastScanned={setEsLastScanned}/>}
-          {activeModule==="deal"&&<DealMonitorModule onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
+          {activeModule==="board"&&<BoardScoutModule onRemoveAsk={setLostItem} onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} boardResults={boardResults} setBoardResults={setBoardResults} bsLoading={bsLoading} setBsLoading={setBsLoading} bsScanLog={bsScanLog} setBsScanLog={setBsScanLog} bsLastScanned={bsLastScanned} setBsLastScanned={setBsLastScanned}/>}
+          {activeModule==="venture"&&<VentureScoutModule onRemoveAsk={setLostItem} onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} ventures={ventures} setVentures={setVentures} ideas={ideas} setIdeas={setIdeas} vsLoading={vsLoading} setVsLoading={setVsLoading} vsScanLog={vsScanLog} setVsScanLog={setVsScanLog} vsLastScanned={vsLastScanned} setVsLastScanned={setVsLastScanned}/>}
+          {activeModule==="hustle"&&<SideHustleModule onRemoveAsk={setLostItem} onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hustles={hustles} setHustles={setHustles} shLoading={shLoading} setShLoading={setShLoading} shScanLog={shScanLog} setShScanLog={setShScanLog} shLastScanned={shLastScanned} setShLastScanned={setShLastScanned}/>}
+          {activeModule==="exec"&&<ExecSearchModule onRemoveAsk={setLostItem} onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} esResults={esResults} setEsResults={setEsResults} esLoading={esLoading} setEsLoading={setEsLoading} esScanLog={esScanLog} setEsScanLog={setEsScanLog} esLastScanned={esLastScanned} setEsLastScanned={setEsLastScanned}/>}
+          {activeModule==="deal"&&<DealMonitorModule onRemoveAsk={setLostItem} onOpenPipeline={()=>setActiveModule("pipeline")} t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} deals={deals} setDeals={setDeals} dmLoading={dmLoading} setDmLoading={setDmLoading} dmScanLog={dmScanLog} setDmScanLog={setDmScanLog} dmLastScanned={dmLastScanned} setDmLastScanned={setDmLastScanned}/>}
           {/* HaTi Agent tab — full page agent */}
           {activeModule==="vibe"&&<VibeAgentModule t={t} apiKey={apiKey} provider={provider} profile={profile} isMobile={isMobile} saved={saved} setSaved={setSaved} onOpenChat={(item)=>openChat(item)} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} vaMessages={vaMessages} setVaMessages={setVaMessages} vaScanLog={vaScanLog} setVaScanLog={setVaScanLog} vaInput={vaInput} setVaInput={setVaInput} vaLoading={vaLoading} setVaLoading={setVaLoading} setActiveModule={setActiveModule} hiddenModules={hiddenModules}/>}
           {activeModule==="network"&&<NetworkModulePage onOpenDocs={setDocGenItem} t={t} profile={profile} apiKey={apiKey} provider={provider} isMobile={isMobile} saved={saved} onOpenChat={openChat} niLoading={niLoading} setNiLoading={setNiLoading} niAnalysis={niAnalysis} setNiAnalysis={setNiAnalysis} niError={niError} setNiError={setNiError} niTarget={niTarget} setNiTarget={setNiTarget} niFreeSearch={niFreeSearch} setNiFreeSearch={setNiFreeSearch} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
@@ -8170,6 +8381,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
 
       {/* Root-level panels — outside all scroll containers so position:fixed works ──────── */}
       {scheduleModalItem&&<ScheduleEventModal t={t} item={scheduleModalItem} events={calendarEvents} onSave={(evts)=>{saveCalendarEvents(evts);setScheduleModalItem(null);}} onClose={()=>setScheduleModalItem(null)}/>}
+      {lostItem&&<LostModal t={t} item={lostItem} log={activityLog} onRemove={r=>lostDone(lostItem,r)} onClose={()=>setLostItem(null)}/>}
       {activityLogItem&&<ActivityLogModal t={t} item={activityLogItem} onSave={saveActivityEntry} onClose={()=>setActivityLogItem(null)}/>}
       {taxPanelItem&&<TaxOptimiserPanel item={taxPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setTaxPanelItem(null)}/>}
       {networkPanelItem&&<NetworkIntelligencePanel item={networkPanelItem} profile={profile} apiKey={apiKey} provider={provider} t={t} onClose={()=>setNetworkPanelItem(null)} onSaveAnalysis={(id,analysis)=>{setSaved(p=>p.map(s=>(s.id===id||s.name===id)?{...s,networkAnalysis:analysis,networkAnalysedAt:new Date().toISOString()}:s));}} onSaveToVault={saveToVault} onSaveContact={saveContact}/>}
