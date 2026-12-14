@@ -2456,7 +2456,10 @@ const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider
 
   // A company already listed under Overdue or Booked today doesn't need a second
   // nag further down — the diarised action is the thing to do.
-  const spokenFor = new Set([...overdueEvents, ...todayEvents].map(e=>e.cardId).filter(Boolean));
+  // They wrote back and the answer is still owed (read off the touches).
+  const repliesToAnswer = visibleSaved.map(c=>({card:c,o:outreachOf(c,activityLog)})).filter(x=>x.o.state==="answer")
+    .map(x=>({...x, reply:[...x.o.all].reverse().find(e=>e.actionType==="reply")})).sort((a,b)=>new Date(b.reply.loggedAt)-new Date(a.reply.loggedAt));
+  const spokenFor = new Set([...overdueEvents, ...todayEvents].map(e=>e.cardId).concat(repliesToAnswer.map(x=>x.card.id||x.card.name)).filter(Boolean));
   const notSpokenFor = (c) => !spokenFor.has(c.id) && !spokenFor.has(c.name);
 
   // Contacted at least once, then went quiet.
@@ -2471,7 +2474,7 @@ const CommandCenter = ({t,profile,saved,isMobile,setActiveModule,apiKey,provider
     .map(c=>({card:c, days:daysSinceTouch(c), score: profile?scoreOpportunity(c,profile).total:0}))
     .sort((a,b)=>b.score-a.score);
 
-  const needCount = overdueEvents.length + todayEvents.length + goingCold.length + neverContacted.length;
+  const needCount = repliesToAnswer.length + overdueEvents.length + todayEvents.length + goingCold.length + neverContacted.length;
   const bySource={board:visibleSaved.filter(s=>s.source==="board").length,venture:visibleSaved.filter(s=>s.source==="venture").length,hustle:visibleSaved.filter(s=>s.source==="hustle").length,deal:visibleSaved.filter(s=>s.source==="deal").length,exec:visibleSaved.filter(s=>s.source==="exec").length};
   const topPursue=visibleSaved.filter(s=>s.status==="PURSUE"||s.status==="BUILD"||s.status==="HOT").slice(0,3);
   const [morningBrief,setMorningBrief]=useState(null);
@@ -2657,6 +2660,11 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
 
   // ── What needs you, as one list of named rows ──
   const groups = [
+    {key:"replies", tone:"violet", title:"Replies to answer", note:"they wrote back", total:repliesToAnswer.length,
+      rows:repliesToAnswer.slice(0,4).map(({card,reply})=>({key:"r-"+(card.id||card.name), kind:"days", lead:Math.max(0,Math.floor((now-new Date(reply.loggedAt))/DAY))+"d", name:card.name,
+        meta:[[card.decisionMakerName||card.contactName,card.decisionMakerRole].filter(Boolean).join(", "),"replied "+agoWords(reply.loggedAt)].filter(Boolean).join(" · "),
+        quote:reply.note||painOf(card), act:{label:"Answer it",go:()=>{storage.set("pipe-open",card.id||card.name);goPipeline();}}})),
+      more:repliesToAnswer.length>4?"+"+(repliesToAnswer.length-4)+" more replies, see the Pipeline":null},
     {key:"overdue", tone:"ruby", title:"Overdue", note:"actions you've already missed", total:overdueEvents.length,
       rows:overdueEvents.slice(0,4).map(e=>({key:e.id, kind:"days", lead:Math.max(1,Math.floor((now-new Date(e.datetime))/DAY))+"d", name:e.cardName||"Untitled",
         meta:(e.actionType||"").replace(/_/g," ")+" was due "+new Date(e.datetime).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+(e.cardRegion?" · "+e.cardRegion:""),
@@ -3124,7 +3132,9 @@ const sourceLabel = (src) => {
   return map[src] || (src ? src.charAt(0).toUpperCase()+src.slice(1) : "Unknown");
 };
 
-const PipelineModule = ({t,saved:savedAll,setSaved,isMobile,onOpenChat,profile,apiKey,provider,onOpenTax,onOpenNetwork,onOpenDocs,onNavigateToSource,onSchedule,onLogActivity,activityLog,hiddenModules}) => {
+const PipelineModule = ({t,saved:savedAll,setSaved,isMobile,onOpenChat,profile,apiKey,provider,onOpenTax,onOpenNetwork,onOpenDocs,onNavigateToSource,onSchedule,onLogActivity,activityLog,hiddenModules,onSaveActivity,onFollowSync}) => {
+  // The outreach panel: a press on a card opens it over the right of the board. Home's rows can ask for one by name.
+  const [panelId,setPanelId]=useState(()=>{ const v=storage.get("pipe-open"); if(v) storage.del("pipe-open"); return v||null; });
   const hidden=hiddenModules||[];
   const saved=React.useMemo(()=>(savedAll||[]).filter(s=>!hidden.includes(s.source)),[savedAll,hidden]);
   const [view,setView]=useState(()=>storage.get("pipeline-view")||"kanban");
@@ -3271,6 +3281,17 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
         </div>;
       })()}
 
+      {(()=>{ const it=panelId&&savedAll.find(c=>(c.id||c.name)===panelId); if(!it) return null;
+        const who=buyerFirst(it)||"the buyer"; const product=(profile&&profile.productName)||"HaTi";
+        const ask=(o)=>o.state==="answer"
+          ?"Write a short answer to "+who+" at "+it.name+(()=>{const r=[...touchesOf(it,activityLog)].reverse().find(e=>e.actionType==="reply");return r&&r.note?", who wrote: “"+r.note+"”":"";})()+". Five sentences at most, plain words."
+          :o.kind==="call"?"Give me three short points for a call with "+who+" at "+it.name+" about a pilot of "+product+", and one question to ask."
+          :o.kind==="nudge"?"Write a last, polite nudge email to "+who+" at "+it.name+" about a pilot of "+product+". Three sentences, no pressure."
+          :"Write a short "+(o.stepNo===1?"first":"follow-up")+" email to "+who+" at "+it.name+" about a pilot of "+product+". Five sentences at most, plain words, one question at the end.";
+        return <OutreachPanel key={panelId} t={t} item={it} log={activityLog} isMobile={isMobile} onClose={()=>setPanelId(null)}
+          onSaveActivity={e=>onSaveActivity&&onSaveActivity(e)}
+          onSaveSteps={steps=>{ const nextItem={...it,followSteps:steps}; setSaved(p=>p.map(c=>(c.id||c.name)===panelId?nextItem:c)); onFollowSync&&onFollowSync(nextItem,activityLog); }}
+          onLog={x=>onLogActivity&&onLogActivity(x)} onWrite={o=>onOpenChat({...it,_ask:ask(o)})}/>; })()}
       {saved.length===0&&<FinderEmpty t={t} title="Your pipeline is empty" text="Save a company from any search screen and it lands here, ready to move from Identified to Pilot agreed."/>}
 
       {/* Scrollable content — kanban + list */}
@@ -3302,7 +3323,8 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                       <div key={item.id} draggable
                         onDragStart={e=>handleDragStart(e,item)}
                         onDragEnd={handleDragEnd}
-                        style={{background:t.card,border:"1px solid "+t.border,borderRadius:9,padding:"10px 11px",fontSize:13,cursor:"grab",opacity:dragItem?.id===item.id?0.4:1,boxShadow:PAL.isLight?"0 1px 2px rgba(0,0,0,.03)":"none",minWidth:0}}>
+                        onClick={e=>{ if(e.target.closest("button,a,input")) return; setPanelId(item.id||item.name); }}
+                        style={{background:t.card,border:"1px solid "+(panelId===(item.id||item.name)?ST.green.dot:t.border),borderRadius:9,cursor:"pointer",padding:"10px 11px",fontSize:13,opacity:dragItem?.id===item.id?0.4:1,boxShadow:PAL.isLight?"0 1px 2px rgba(0,0,0,.03)":"none",minWidth:0}}>
                         <div style={{display:"flex",gap:9,alignItems:"center",minWidth:0}}>
                           <Mono name={item.name} sm/>
                           <div style={{minWidth:0}}>
@@ -3310,6 +3332,7 @@ Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSO
                             <div style={{color:t.textDim,fontSize:12.5,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{[item.region,item.sector].filter(Boolean).join(" · ")}</div>
                           </div>
                         </div>
+                        {(()=>{ const tl=touchLineOf(item,activityLog); return tl&&<div title={tl.text} style={{fontSize:12.5,marginTop:8,lineHeight:1.4,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",color:tl.reply?ST.violet.fg:t.textDim}}>{tl.text.split(" · no reply")[0]}{/ · no reply$/.test(tl.text)&&<span style={{color:t.textDim}}> · <em style={{fontStyle:"normal",color:ST.amber.fg}}>no reply</em></span>}</div>; })()}
                         <div style={{fontSize:12.5,color:STEP_INK[nx.cls],margin:"8px 0 7px",display:"flex",gap:6,alignItems:"flex-start",minWidth:0}}>
                           <span style={{minWidth:0,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",lineHeight:1.4}} title={nx.text}>{nx.text}</span>
                           {dIn!=null&&<small style={{marginLeft:"auto",color:PAL.isLight?"#8E8E93":t.textDim,fontSize:12,whiteSpace:"nowrap",flexShrink:0}}>{dIn}d here</small>}
@@ -5450,7 +5473,132 @@ const ACTIVITY_TYPES = [
   {key:"proposal", label:"Proposal submitted",icon:"📋", get color(){return PAL.yellow}},
   {key:"intro",    label:"Intro requested",   icon:"🔗", get color(){return PAL.orange}},
   {key:"note",     label:"Note",              icon:"📝", get color(){return PAL.lilac}},
+  {key:"reply",    label:"They replied",      icon:"↩", get color(){return PAL.violet}},
 ];
+
+// ─── OUTREACH: EVERY TOUCH, AND THE FOLLOW-UP STEPS ──────────────────────────
+// Touches are the activity log's own entries (one record). HaTi BD never sends an email:
+// "Mark it sent" records what the person sent themselves.
+const FOLLOW_KINDS = {email:"Email", call:"Call", nudge:"Last nudge"};
+const FOLLOW_DEFAULT = [{kind:"email"},{kind:"call",gap:4},{kind:"nudge",gap:7}];
+const followStepsOf = (item) => Array.isArray(item&&item.followSteps)&&item.followSteps.length ? item.followSteps : FOLLOW_DEFAULT;
+const touchesOf = (item, log) => (log||[]).filter(e=>e.pipelineCardId===(item.id||item.name)).sort((a,b)=>new Date(a.loggedAt)-new Date(b.loggedAt));
+const isStepTouch = (e) => e.actionType==="email"||e.actionType==="call";
+const agoWords = (d) => { const n=Math.floor((Date.now()-new Date(d))/864e5); return n<=0?"today":n===1?"yesterday":n+" days ago"; };
+const buyerFirst = (item) => String(item&&(item.decisionMakerName||item.contactName)||"").trim().split(/\s+/)[0]||"";
+const stepWord = (kind, no, who) => kind==="call"?"Call "+(who||"them"):kind==="nudge"?"Send the last nudge":no===1?"Send the first email":"Send a follow-up email";
+// Where the outreach stands, read off the touches: answer a reply, the next step and when it is due, or nothing owed.
+const outreachOf = (item, log) => {
+  const all=touchesOf(item,log), steps=followStepsOf(item), who=buyerFirst(item);
+  const last=all[all.length-1]||null;
+  const replied=all.some(e=>e.actionType==="reply");
+  if(last&&last.actionType==="reply") return {state:"answer", text:"Answer "+(who?who+"'s":"their")+" reply", due:last.loggedAt, all, steps};
+  if(replied) return {state:"talking", text:null, all, steps};
+  const sent=all.filter(isStepTouch); const n=sent.length;
+  if(n>=steps.length) return {state:"done", text:null, note:"All "+steps.length+" steps sent, no reply yet", all, steps, n};
+  const st=steps[n]; const lastSent=sent[n-1];
+  const due=lastSent?new Date(new Date(lastSent.loggedAt).getTime()+(Number(st.gap)||0)*864e5).toISOString():null;
+  return {state:n?"waiting":"start", text:stepWord(st.kind,n+1,who), kind:st.kind, stepNo:n+1, due, all, steps, n};
+};
+// The card's one line: "✉ Email sent 6 days ago · no reply", "↩ Anna replied yesterday".
+const touchLineOf = (item, log) => {
+  const all=touchesOf(item,log); const last=all[all.length-1]; if(!last) return null;
+  if(last.actionType==="reply") return {text:"↩ "+(buyerFirst(item)||"They")+" replied "+agoWords(last.loggedAt), reply:true};
+  const kind=last.actionType; let k=0; for(let i=all.length-1;i>=0&&all[i].actionType===kind;i--) k++;
+  const ty=ACTIVITY_TYPES.find(a=>a.key===kind)||{label:"Note",icon:"📝"};
+  const icon=kind==="email"?"✉":kind==="call"?"📞":ty.icon;
+  const noun=kind==="email"?"emails":kind==="call"?"calls":null;
+  const head=k>1&&noun?k+" "+noun+", last "+agoWords(last.loggedAt):ty.label+" "+agoWords(last.loggedAt);
+  return {text:icon+" "+head+(isStepTouch(last)?" · no reply":"")};
+};
+const dayTimeLocal = (iso, hh=9) => { const d=new Date(iso); const p=n=>String(n).padStart(2,"0"); return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"T"+p(hh)+":00"; };
+// After a step is sent, the next step goes in the Calendar (and so on Home). A reply removes the open step.
+const followEventsAfter = (item, events, o) => {
+  const id=item.id||item.name;
+  const rest=(events||[]).filter(e=>!(e.followStep&&e.cardId===id&&!e.completed));
+  if(!o||o.state!=="waiting"||!o.due) return rest;
+  return [...rest,{id:"fs-"+Date.now(),cardId:id,cardName:item.name,cardSource:item.source||"board",cardStatus:item.status||"",cardRegion:item.region||"",cardSector:item.sector||"",
+    actionType:"follow-up",datetime:dayTimeLocal(o.due),notes:"Step "+o.stepNo+" of "+o.steps.length+" · "+o.text,reminder:false,reminded:false,completed:false,followStep:true,createdAt:new Date().toISOString()}];
+};
+
+const OutreachPanel = ({t, item, log, isMobile, onClose, onSaveActivity, onSaveSteps, onLog, onWrite}) => {
+  const o=outreachOf(item, log);
+  const who=item.decisionMakerName||item.contactName;
+  const [replyOpen,setReplyOpen]=useState(false); const [replyWords,setReplyWords]=useState("");
+  const [stepsOpen,setStepsOpen]=useState(false); const [draft,setDraft]=useState(()=>followStepsOf(item).map(x=>({...x})));
+  useEffect(()=>{ const k=e=>{ if(e.key==="Escape") onClose(); }; window.addEventListener("keydown",k); return ()=>window.removeEventListener("keydown",k); },[onClose]);
+  const entry=(actionType, note, how)=>({id:"al-"+Date.now(),pipelineCardId:item.id||item.name,pipelineCardName:item.name,actionType,note:note||"",outcome:actionType==="reply"?"positive":"neutral",how,loggedAt:new Date().toISOString()});
+  const markSent=()=>{ const kind=o.state==="answer"?"email":(o.kind==="call"?"call":"email"); onSaveActivity(entry(kind,"","marked")); };
+  const markReplied=()=>{ onSaveActivity(entry("reply",replyWords.trim(),"logged")); setReplyOpen(false); setReplyWords(""); };
+  const dueWords=(d)=>{ if(!d) return "now"; const day0=new Date(); day0.setHours(0,0,0,0); const x=new Date(d); x.setHours(0,0,0,0); const n=Math.round((x-day0)/864e5); return n<0?"was due "+x.toLocaleDateString("en-GB",{day:"numeric",month:"short"}):n===0?"due today":n===1?"due tomorrow":"due "+x.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}); };
+  const dotOf=(e)=>e.actionType==="reply"?ST.violet.dot:isStepTouch(e)?ST.green.dot:(PAL.isLight?"#AEAEB2":t.textDim);
+  const titleOf=(e)=>e.actionType==="reply"?(buyerFirst(item)||"They")+" replied":e.actionType==="email"?"Email"+(who?" to "+who:""):e.actionType==="call"?"Call"+(who?" with "+who:""):(ACTIVITY_TYPES.find(a=>a.key===e.actionType)||{label:"Note"}).label;
+  const lk={...btnOf(t,"link"),fontSize:13};
+  const W=isMobile?"100%":400;
+  return (
+    <div role="dialog" aria-label={"Outreach, "+item.name} style={{position:"fixed",top:0,right:0,bottom:0,width:W,maxWidth:"100%",zIndex:950,background:t.surface,borderLeft:"1px solid "+t.border,boxShadow:"-18px 0 48px rgba(29,29,31,0.12)",display:"flex",flexDirection:"column"}}>
+      <div style={{display:"flex",alignItems:"flex-start",gap:10,padding:"18px 18px 12px",borderBottom:"1px solid "+t.border,flexShrink:0}}>
+        <Mono name={item.name}/>
+        <div style={{minWidth:0,flex:1}}>
+          <div style={{fontFamily:SERIF,fontSize:19,fontWeight:500,color:t.text,lineHeight:1.25,overflowWrap:"anywhere"}}>{item.name}</div>
+          <div style={{fontSize:13,color:t.textDim,marginTop:2}}>Outreach · {o.all.length} {o.all.length===1?"touch":"touches"}{who?" · "+who+(item.decisionMakerRole?", "+item.decisionMakerRole:""):""}</div>
+        </div>
+        <button onClick={onClose} aria-label="Close" style={popX(t)}>×</button>
+      </div>
+      <div style={{flex:1,overflowY:"auto",padding:"14px 18px",minHeight:0}}>
+        {o.all.length===0&&<div style={{fontSize:13.5,color:t.textDim,marginBottom:12}}>No touches yet.</div>}
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          {o.all.map(e=><div key={e.id} style={{display:"grid",gridTemplateColumns:"10px minmax(0,1fr)",gap:10}}>
+            <i style={{width:8,height:8,borderRadius:"50%",background:dotOf(e),marginTop:6}}/>
+            <div style={{minWidth:0}}>
+              <div style={{fontSize:13.5,color:t.text}}><span style={{fontWeight:500}}>{titleOf(e)}</span> <span style={{color:t.textDim,fontSize:12.5}}>· {new Date(e.loggedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"})} · {e.how==="marked"?"you marked it sent":"you logged it"}</span></div>
+              {e.note&&<div style={{fontSize:13,color:t.textMuted,marginTop:2,lineHeight:1.45,overflowWrap:"anywhere"}}>“{e.note}”</div>}
+            </div>
+          </div>)}
+          {o.text&&<div style={{display:"grid",gridTemplateColumns:"10px minmax(0,1fr)",gap:10,background:PAL.isLight?ST.amber.bg:t.input,borderRadius:8,padding:"9px 10px",marginLeft:-10}}>
+            <i style={{width:8,height:8,borderRadius:"50%",background:ST.amber.dot,marginTop:6}}/>
+            <div style={{minWidth:0}}>
+              <div style={{fontSize:13.5,color:t.text}}><span style={{fontWeight:500}}>Next: {o.text.charAt(0).toLowerCase()+o.text.slice(1)}</span> <span style={{color:t.textDim,fontSize:12.5}}>· {o.state==="start"?"when you are ready":o.state==="answer"?"they wrote "+agoWords(o.due):dueWords(o.due)}</span></div>
+              <div style={{marginTop:6,display:"flex",gap:14,flexWrap:"wrap"}}>
+                <button onClick={()=>onWrite(o)} style={lk}>Write it with AI</button>
+                <button onClick={markSent} style={lk}>Mark it sent</button>
+              </div>
+            </div>
+          </div>}
+          {o.state==="done"&&<div style={{fontSize:13.5,color:t.textDim}}>{o.note}.</div>}
+        </div>
+        {replyOpen&&<div style={{marginTop:14,borderTop:"1px solid "+t.border,paddingTop:12}}>
+          <Lbl t={t}>What did they say? <span style={{fontWeight:400}}>(optional)</span></Lbl>
+          <textarea value={replyWords} onChange={e=>setReplyWords(e.target.value)} rows={3} placeholder="e.g. Send me a short pilot outline" style={{width:"100%",boxSizing:"border-box",border:"none",borderBottom:"1px solid "+t.border,background:"transparent",color:t.text,fontSize:13.5,fontFamily:"inherit",resize:"vertical",outline:"none",padding:"4px 0"}}/>
+          <div style={{display:"flex",gap:8,marginTop:8}}><button onClick={markReplied} style={btnOf(t,"black")}>Save the reply</button><button onClick={()=>setReplyOpen(false)} style={btnOf(t,"quiet")}>Cancel</button></div>
+        </div>}
+        <div style={{marginTop:18}}>
+          <Lbl t={t}>Follow-up steps if no reply</Lbl>
+          {!stepsOpen?<div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
+            {o.steps.map((st,i)=><React.Fragment key={i}>
+              {i>0&&<em style={{fontStyle:"normal",fontSize:12,color:t.textDim}}>{st.gap||0} days</em>}
+              <span style={{fontSize:12.5,padding:"2px 9px",borderRadius:999,whiteSpace:"nowrap",border:"1px solid "+(o.stepNo===i+1?ST.amber.dot:t.border),background:o.stepNo===i+1?ST.amber.bg:(o.n>i?ST.green.bg:t.card),color:o.stepNo===i+1?ST.amber.fg:o.n>i?ST.green.fg:t.textMuted}}>{o.n>i?"✓ ":""}{FOLLOW_KINDS[st.kind]||st.kind}</span>
+            </React.Fragment>)}
+          </div>:<div style={{display:"flex",flexDirection:"column",gap:8}}>
+            {draft.map((st,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+              <span style={{fontSize:12.5,color:t.textDim,width:44}}>Step {i+1}</span>
+              <Seg t={t} items={Object.keys(FOLLOW_KINDS).map(k=>({key:k,label:FOLLOW_KINDS[k]}))} value={st.kind} onChange={k=>setDraft(d=>d.map((x,j)=>j===i?{...x,kind:k}:x))}/>
+              {i>0&&<label style={{fontSize:12.5,color:t.textDim,display:"inline-flex",alignItems:"center",gap:5}}>after <input type="number" min="1" max="60" value={st.gap||0} onChange={e=>setDraft(d=>d.map((x,j)=>j===i?{...x,gap:Math.max(1,Math.min(60,parseInt(e.target.value,10)||1))}:x))} style={{width:44,border:"none",borderBottom:"1px solid "+t.border,background:"transparent",color:t.text,fontSize:13,fontFamily:"inherit",outline:"none"}}/> days</label>}
+            </div>)}
+            <div style={{display:"flex",gap:8,marginTop:4}}><button onClick={()=>{onSaveSteps(draft);setStepsOpen(false);}} style={btnOf(t,"black")}>Save the steps</button><button onClick={()=>{setDraft(followStepsOf(item).map(x=>({...x})));setStepsOpen(false);}} style={btnOf(t,"quiet")}>Cancel</button></div>
+          </div>}
+          <div style={{fontSize:12.5,color:t.textDim,marginTop:8,lineHeight:1.45}}>{o.state==="talking"||o.state==="answer"?(buyerFirst(item)||"They")+" replied, so the steps stopped.":"A step comes due on Home and in the Calendar. A reply stops the steps."}</div>
+        </div>
+      </div>
+      <div style={{display:"flex",alignItems:"center",gap:8,padding:"12px 18px",borderTop:"1px solid "+t.border,flexShrink:0,flexWrap:"wrap"}}>
+        <button onClick={()=>onLog(item)} style={btnOf(t,"black")}>Log a touch</button>
+        <button onClick={()=>setReplyOpen(true)} style={btnOf(t,"grey")}>Mark replied</button>
+        <span style={{marginLeft:"auto"}}/>
+        <button onClick={()=>setStepsOpen(v=>!v)} style={btnOf(t,"quiet")}>Change the steps</button>
+      </div>
+    </div>
+  );
+};
 
 const ActivityLogModal = ({t, item, onSave, onClose}) => {
   const [actionType, setActionType] = useState("email");
@@ -7306,6 +7454,8 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
   const saveChatMessages=(msgs)=>{setChatMessages(msgs);storage.set("oos-chat-messages",msgs);};
   const [calendarEvents,setCalendarEvents]=useState(()=>storage.get("oos-calendar-events")||[]);
   const saveCalendarEvents=(evts)=>{setCalendarEvents(evts);storage.set("oos-calendar-events",evts);};
+  // Puts the card's open follow-up step right after its touches or steps change.
+  const followStepSync=(item,log)=>{ if(!item) return; const evs=storage.get("oos-calendar-events")||[]; const next=followEventsAfter(item,evs,outreachOf(item,log)); if(JSON.stringify(next)!==JSON.stringify(evs)) saveCalendarEvents(next); };
   const [scheduleModalItem,setScheduleModalItem]=useState(null);
 
   // ── Calendar reminder engine — checks every minute ──
@@ -7379,13 +7529,17 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
 
   // ── Activity Log ──
   const [activityLog, setActivityLogRaw] = useState(()=>storage.get("oos-activity-log")||[]);
+  // After an email, a call or a reply, the open follow-up step in the Calendar is put right (set below, once saved is known).
+  const afterTouchRef = useRef(null);
   const saveActivityEntry = React.useCallback((entry) => {
     setActivityLogRaw(prev => {
       const next = [...prev, entry];
       storage.set("oos-activity-log", next);
+      if(afterTouchRef.current) setTimeout(()=>afterTouchRef.current&&afterTouchRef.current(entry,next),0);
       return next;
     });
   }, []);
+  afterTouchRef.current=(entry,log)=>{ if(!isStepTouch(entry)&&entry.actionType!=="reply") return; followStepSync(saved.find(c=>(c.id||c.name)===entry.pipelineCardId),log); };
   const [activityLogItem, setActivityLogItem] = useState(null);
 
   // ── Contacts CRM ──
@@ -7925,7 +8079,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
             <div key={activeModule} style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:88}}>
               {activeModule==="home"&&<CommandCenter t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem}/>}
               {activeModule==="tower"&&<ControlTowerModule t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
-              {activeModule==="pipeline"&&<PipelineModule t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
+              {activeModule==="pipeline"&&<PipelineModule onSaveActivity={saveActivityEntry} onFollowSync={followStepSync} t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
               {activeModule==="settings"&&<SettingsModule t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
               {activeModule==="vault"&&<DocumentVaultModule onGo={setActiveModule} meName={profile.name} t={t} isMobile={isMobile} vault={vault} setVault={setVault} onRegenerate={(sourceItem)=>{setDocGenItem(sourceItem);}}/>}
