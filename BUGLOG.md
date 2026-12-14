@@ -54,3 +54,12 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 
 ## "Analysis failed: Unexpected token '\'" (14 Dec 2026)
 - Fixed: when the AI wrote a value with stray backslashes (\"cold\") or a trailing comma, Warm Intros, the Warm intro pop-up, Pilot readiness and both product-profile fillers gave up with "Analysis failed". One shared reader now repairs these small slips; if it still cannot read the answer it asks the AI once more to resend the same content cleanly, and says so plainly if that fails too. The finder screens' and the Agent's list readers use the same repairs (the Agent's scan used to show zero results silently).
+
+## Deep Check of the "not valid JSON" fix (14 Dec 2026)
+- Fixed: the error told people to "Press Look again", a button most of those screens do not have; Pilot readiness also told them to check their AI key when the key was fine. Each screen now gives its own way forward.
+- Fixed: an answer cut short at its length limit was sent back to the AI to "fix", which made it invent the missing end. A cut-short answer is now said as cut short, never retried (all three AI providers report it).
+- Fixed: a retry that came back about something else was accepted. It must now carry the fields the screen expects.
+- Fixed: the list searches (Pilot Finder, Partners, Decision Makers, Pain Signals, ICP Scan, Value, the weekly signal check, the Agent's scans) got the repairs but not the one retry. They now ask once more too.
+- Fixed: the Agent's two plan readers and its router used a bare reader, so a small slip silently dropped to the fallback plan. They now use the repairing reader.
+- Fixed: a value written as \"cold\" next to a correctly quoted sentence needed a retry; a narrower repair now fixes it on the spot.
+- Fixed: if the retry itself failed (busy, 429), the raw error showed with no word that it was a retry. It now says so.

@@ -1202,7 +1202,7 @@ const parseCount = (msg) => {
 // ─── SHARED: AI CALL ──────────────────────────────────────────────────────────
 const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, onLog) => {
   const prov = PROVIDERS[provider];
-  let allText = [];
+  let allText = [], cut = false;
   onLog && onLog("["+label+"] Calling "+prov.name+"...");
 
   if(provider==="claude") {
@@ -1235,7 +1235,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
         onLog && onLog("["+label+"] Still searching…");
         continue;
       }
-      if(data.stop_reason==="max_tokens") onLog && onLog("["+label+"] The answer was cut short at its length limit.");
+      if(data.stop_reason==="max_tokens") cut=true;
       break;
     }
   } else if(provider==="openai") {
@@ -1245,6 +1245,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
     const data=await res.json();
     const t=(data.choices&&data.choices[0]&&data.choices[0].message)?data.choices[0].message.content||"":"";
     if(t) allText=[{type:"text",text:t}];
+    if(data.choices&&data.choices[0]&&data.choices[0].finish_reason==="length") cut=true;
   } else if(provider==="gemini") {
     const gMsgs=messages.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:typeof m.content==="string"?m.content:m.content.map(c=>c.text||"").join("\n")}]}));
     if(systemPrompt&&gMsgs.length) gMsgs[0].parts[0].text=systemPrompt+"\n\n"+gMsgs[0].parts[0].text;
@@ -1253,7 +1254,10 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
     const data=await res.json();
     const parts=((data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts)||[]).filter(p=>p.text);
     if(parts.length) allText=parts.map(p=>({type:"text",text:p.text}));
+    if(data.candidates&&data.candidates[0]&&data.candidates[0].finishReason==="MAX_TOKENS") cut=true;
   }
+  // A cut-short answer says so: its readers must not ask the AI to "finish" it (that invents the rest).
+  if(cut){ allText.cut=true; onLog && onLog("["+label+"] The answer was cut short at its length limit."); }
   return allText;
 };
 
@@ -1263,24 +1267,52 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
 const jsonRepairs = (slice) => [
   slice,
   slice.replace(/,\s*([}\]])/g,"$1"),
+  // Narrow first: only a whole value written as \"…\" right after a colon or in a list.
+  slice.replace(/([:\[,]\s*)\\"([^"\\]*)\\"(?=\s*[,}\]])/g,'$1"$2"').replace(/,\s*([}\]])/g,"$1"),
   slice.replace(/\\"/g,"\"").replace(/,\s*([}\]])/g,"$1"),
 ];
 const jsonTry = (slice) => { for(const v of jsonRepairs(slice)){ try { return {ok:true,v:JSON.parse(v)}; } catch(e){} } return {ok:false}; };
+// An unreadable answer carries a mark, so a screen can offer its own way forward (never "check the key").
+const unreadable = (msg) => { const e=new Error(msg); e.unreadable=true; return e; };
 const readJSONObject = (text) => {
   const cleaned=String(text||"").replace(/```json\s*/gi,"").replace(/```\s*/g,"").trim();
   const i=cleaned.indexOf("{"),j=cleaned.lastIndexOf("}");
-  if(i===-1||j<=i) throw new Error("No JSON returned");
+  if(i===-1||j<=i) throw unreadable("the AI sent no data back");
   const r=jsonTry(cleaned.substring(i,j+1));
-  if(r.ok&&r.v&&typeof r.v==="object") return r.v;
-  throw new Error("The answer was not readable");
+  if(r.ok&&r.v&&typeof r.v==="object"&&!Array.isArray(r.v)) return r.v;
+  throw unreadable("the AI\u2019s answer was not readable");
 };
-// Read the answer; if it still cannot be read, ask the AI ONCE more to resend the same content cleanly (no search).
-const readJSONObjectOrAskAgain = async (provider, apiKey, text, label) => {
+const blocksText = (blocks) => (blocks||[]).map(b=>b.text||"").join("");
+// Ask the AI ONCE more to resend its own answer as clean JSON (no search). Never for a cut-short
+// answer: asking it to "fix" a missing ending makes it invent one.
+const askForCleanJSON = async (provider, apiKey, text, shape, label) => {
+  try {
+    return blocksText(await callLLM(provider,apiKey,[{role:"user",content:"Your answer below was meant to be "+shape+" but it is not valid JSON. Return the SAME content as valid JSON of the same shape. Do not add, drop or change any facts. Output only the JSON.\n\n"+String(text)}],[],"You are a JSON API. Return only raw JSON, no markdown.",(label||"JSON")+" retry",null));
+  } catch(e){ throw new Error("the AI\u2019s answer was not readable, and asking it again failed ("+e.message+")"); }
+};
+const CUT_SHORT_MSG = "the AI\u2019s answer was cut short before it finished, so it could not be read";
+const AGAIN_MSG = "the AI\u2019s answer could not be read, even after asking it again";
+// keys: the fields a real answer has; a retry that carries none of them is not this answer.
+const readJSONObjectOrAskAgain = async (provider, apiKey, blocks, label, keys) => {
+  const text=typeof blocks==="string"?blocks:blocksText(blocks);
   try { return readJSONObject(text); } catch(first) {
-    if(!String(text||"").includes("{")) throw first;
-    const again=await callLLM(provider,apiKey,[{role:"user",content:"Your answer below was meant to be one JSON object but it is not valid JSON. Return the SAME content as one valid JSON object. Change nothing else. Output only the JSON.\n\n"+String(text).slice(0,60000)}],[],"You are a JSON API. Return only raw JSON, no markdown.",(label||"JSON")+" retry",null);
-    try { return readJSONObject((again||[]).map(b=>b.text||"").join("")); }
-    catch(e){ throw new Error("the AI\u2019s answer could not be read, even after asking again. Press Look again to retry."); }
+    if(blocks&&blocks.cut) throw unreadable(CUT_SHORT_MSG);
+    if(!text.includes("{")) throw first;
+    const again=await askForCleanJSON(provider,apiKey,text,"one JSON object",label);
+    let v; try { v=readJSONObject(again); } catch(e){ throw unreadable(AGAIN_MSG); }
+    if(keys&&keys.length&&!keys.some(k=>k in v)) throw unreadable(AGAIN_MSG);
+    return v;
+  }
+};
+// The list readers' twin: a list answer that cannot be read is asked for once more, then said.
+const extractJSONOrAskAgain = async (provider, apiKey, blocks, label) => {
+  try { return extractJSON(blocks); } catch(first) {
+    if(blocks&&blocks.cut) throw unreadable(CUT_SHORT_MSG+". Try rescanning.");
+    const text=blocksText(blocks);
+    if(!/[[{]/.test(text)) throw first;
+    const again=await askForCleanJSON(provider,apiKey,text,"a JSON list",label);
+    try { const v=extractJSON([{text:again}]); if(Array.isArray(v)&&v.every(x=>x&&typeof x==="object")) return v; } catch(e){}
+    throw unreadable(AGAIN_MSG+". Try rescanning.");
   }
 };
 
@@ -1303,8 +1335,8 @@ const extractJSON = (blocks) => {
   if(arrStart !== -1 && arrEnd > arrStart) {
     const slice = cleaned.substring(arrStart, arrEnd+1);
     { const r=jsonTry(slice); if(r.ok) return r.v; }
-    try { return JSON.parse(slice); } catch(e) {
-      // Try fixing common issues: trailing commas, unescaped quotes
+    {
+      // Try fixing common issues: unquoted keys, single-quoted values
       try {
         const fixed = slice
           .replace(/,\s*}/g,"}")
@@ -1633,7 +1665,7 @@ const runSignalCheck = async ({provider, apiKey, saved, hidden}) => {
     +"\n\nReturn ONLY a JSON array with one item per company: {\"name\":\"the company exactly as written above\",\"status\":\"new\" | \"nothing\" | \"unreadable\",\"quote\":\"for new only: the exact words as written on the page, never reworded\",\"url\":\"the https link to that page\",\"date\":\"YYYY-MM-DD it was published\",\"why\":\"at most 8 words on why it could matter\"}. Use \"unreadable\" when the page you found could not be read. Never invent news.";
   const tools=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:8}]:[];
   const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],tools,sys,"SIGNALS-WEEK");
-  const got=extractJSON(blocks); const arr=Array.isArray(got)?got:[];
+  const got=await extractJSONOrAskAgain(provider,apiKey,blocks,"SIGNALS-WEEK"); const arr=Array.isArray(got)?got:[];
   const seen=new Set();
   for(const it of arr){
     const c=list.find(x=>leadName(x.name)===leadName(it&&it.name)); if(!c||seen.has(c.name)) continue;
@@ -1943,7 +1975,7 @@ Write painSignals in plain, concrete language a salesperson could repeat on a ca
 
     try {
       const blocks = await callLLM(provider,apiKey,[{role:"user",content:boardPrompt}],useSearch,sys,"PROSPECTS",(m)=>setScanLog(p=>[...p,m]));
-      const aiResults = extractJSON(blocks);
+      const aiResults = await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const br=keepSourced(aiResults.map((v,i)=>({...v,id:"b-"+Date.now()+"-"+i,moduleTag:"Prospect",scannedAt:now})),"bs");foldFoundAgain(br,setSaved);
       setBoardResults(br);storage.set("bs-results",br);
@@ -2051,7 +2083,7 @@ Be honest in whatsInItForThem — a partnership only happens if the partner gain
 
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:partnerPrompt}],useSearch,sys,"PARTNERS",(m)=>setScanLog(p=>[...p,m]));
-      const results=extractJSON(blocks);
+      const results=await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const vr=keepSourced(results.map((v,i)=>({...v,id:"v-"+Date.now()+"-"+i,moduleTag:v.partnerType||"Partner",scannedAt:now})),"vs");foldFoundAgain(vr,setSaved);
       setVentures(vr);storage.set("vs-results",vr);
@@ -2167,7 +2199,7 @@ Write approachAngle as one or two sentences a salesperson could actually use. OU
 
     try {
       const blocks = await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"BUYERS",(m)=>setScanLog(p=>[...p,m]));
-      const aiResults = extractJSON(blocks);
+      const aiResults = await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now = new Date().toISOString();
       const merged = keepSourced(aiResults.map((v,i)=>({...v,id:"es-"+Date.now()+"-"+i,moduleTag:v.decisionMakerRole||v.probableRole||"Buyer",scannedAt:now})),"es");foldFoundAgain(merged,setSaved);
       setEsResults(merged);
@@ -2297,7 +2329,7 @@ Order results with the strongest, freshest signals first. OUTPUT ONLY JSON.`;
 
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"SIGNALS",(m)=>setScanLog(p=>[...p,m]));
-      const results=extractJSON(blocks);
+      const results=await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const hr=keepSourced(results.map((v,i)=>({...v,id:"sh-"+Date.now()+"-"+i,moduleTag:v.signalType||"Signal",scannedAt:now})),"sh");foldFoundAgain(hr,setSaved);
       setHustles(hr);storage.set("sh-results",hr);storage.set("sh-last-scanned",now);setShLastScanned(now);
@@ -2404,7 +2436,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
 
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,sys,"ICP",(m)=>setScanLog(p=>[...p,m]));
-      const results=extractJSON(blocks);
+      const results=await extractJSONOrAskAgain(provider,apiKey,blocks,"SCAN");
       const now=new Date().toISOString();
       const dr=keepSourced(results.map((v,i)=>({...v,id:"dm-"+Date.now()+"-"+i,moduleTag:"ICP Match",scannedAt:now})),"dm");foldFoundAgain(dr,setSaved);
       setDeals(dr);storage.set("dm-results",dr);storage.set("dm-last-scanned",now);setDmLastScanned(now);
@@ -3432,7 +3464,7 @@ feeBasis: one short line explaining how you arrived at the number.
 Be conservative. An inflated pipeline is worse than no pipeline. OUTPUT ONLY JSON.`;
 
       const blocks = await callLLM(provider, apiKey, [{role:"user",content:prompt}], [], "You are a JSON API. Return ONLY raw JSON.", "VALUE");
-      const results = extractJSON(blocks);
+      const results = await extractJSONOrAskAgain(provider,apiKey,blocks,"VALUE");
       if(results&&results.length>0){
         setSaved(prev => prev.map(s => {
           const match = results.find(r => r.name === s.name || s.name?.includes(r.name) || r.name?.includes(s.name));
@@ -3721,11 +3753,11 @@ readinessScore is 0-100. Return 2-4 blockers. Do not invent facts about the comp
     try {
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],[],"You are a JSON API. Return only raw JSON, no markdown, no backticks.","READINESS",null);
       const full=blocks.map(b=>b.text||"").join("").trim();
-      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,full,"READINESS"));
+      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,blocks,"READINESS",["readinessScore","verdict"]));
       // An answer with no score and no verdict is not a reading: say so, never draw a 0/100.
       if(typeof got.readinessScore!=="number"&&!got.verdict) throw new Error("the answer had no readiness score in it");
       setAnalysis(got);
-    } catch(e){ setError("Could not assess this one: "+e.message+". Try again, or check the AI key in Settings."); }
+    } catch(e){ setError("Could not assess this one: "+e.message+(e.unreadable?". Try again.":". Try again, or check the AI key in Settings.")); }
     setLoading(false);
   };
 
@@ -4050,7 +4082,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
       const full=blocks.map(b=>b.text||"").join("");
-      const parsed = stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,full,"NETWORK"));
+      const parsed = stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,blocks,"NETWORK",["targetSummary","keyContacts"]));
       setAnalysis(parsed); setRanAt(new Date().toISOString());
       if(onSaveAnalysis && leadName(target)===leadName(item.name)) onSaveAnalysis(item.id||item.name, parsed);
     } catch(e){setError("Analysis failed: "+e.message);}
@@ -5368,7 +5400,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],[],"You extract structured product information. Return only valid JSON, no markdown, no explanation.","PRODUCT",null);
       const text=blocks.map(b=>b.text||"").join("").trim();
       if(text.includes("{")){
-        const extracted=await readJSONObjectOrAskAgain(provider,apiKey,text,"PRODUCT");
+        const extracted=await readJSONObjectOrAskAgain(provider,apiKey,blocks,"PRODUCT",["productName","productSummary","problemSolved","pilotOffer","pricingModel","differentiators","competitors"]);
         // Only overwrite fields the AI actually filled in
         const clean={}; for(const k in extracted){ if((extracted[k]||"").toString().trim()) clean[k]=extracted[k]; }
         setLocalProfile(p=>({...p,...clean}));
@@ -5686,7 +5718,7 @@ Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
       const full=blocks.map(b=>b.text||"").join("");
-      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,full,"NETWORK"));
+      const got=stripCiteTags(await readJSONObjectOrAskAgain(provider,apiKey,blocks,"NETWORK",["targetSummary","keyContacts"]));
       const card=cardOf(item);
       if(card&&onSaveAnalysis) onSaveAnalysis(card.id||card.name, got);   // kept, even if the reader moved on
       if(run===niRun.n) setAnalysis(got);
@@ -6594,7 +6626,7 @@ Do not invent facts that are not in the material. Leave a field as an empty stri
       const blocks=await callLLM(localProvider||"claude",localApiKey,[{role:"user",content:prompt}],[],"You extract structured product information. Return only valid JSON, no markdown, no explanation.","PRODUCT",null);
       const text=blocks.map(b=>b.text||"").join("").trim();
       if(text.includes("{")){
-        const parsed=await readJSONObjectOrAskAgain(localProvider||"claude",localApiKey,text,"PRODUCT");
+        const parsed=await readJSONObjectOrAskAgain(localProvider||"claude",localApiKey,blocks,"PRODUCT",["productName","productSummary","problemSolved","pilotOffer","pricingModel","differentiators","competitors"]);
         const clean={}; for(const k in parsed){ if((parsed[k]||"").toString().trim()) clean[k]=parsed[k]; }
         setProduct(p=>({...p,...clean}));
         setExtractMsg("✓ Filled in below — check it and edit anything that's wrong");
@@ -7057,7 +7089,7 @@ Return ONLY: {"action":"scan"} or {"action":"chat"}`;
         const out=await callLLM(provider,apiKey,[{role:"user",content:userMsg}],[],routerSys,"Router");
         const txt=(out||[]).map(b=>b.text||"").join("").trim();
         const m=txt.match(/\{[^}]*\}/);
-        try { return (m&&JSON.parse(m[0]).action)||"scan"; } catch { return "scan"; }
+        { const r=m?jsonTry(m[0]):{ok:false}; return (r.ok&&r.v&&r.v.action)||"scan"; }
       }
       const res = await fetch("https://api.anthropic.com/v1/messages",{
         method:"POST",
@@ -7067,7 +7099,7 @@ Return ONLY: {"action":"scan"} or {"action":"chat"}`;
       if(res.ok){
         const d=await res.json();
         const txt=(d.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("").trim();
-        try { return JSON.parse(txt).action||"scan"; } catch { return "scan"; }
+        { const r=jsonTry(txt); return (r.ok&&r.v&&r.v.action)||"scan"; }
       }
     } catch {}
     return "scan"; // default to scan if router fails — never leave user stranded
@@ -7169,7 +7201,7 @@ Keep replies short and direct. Use **bold** for company names and key points.`;
         (m) => addLog(m)
       );
       const raw = planBlocks.map(b=>b.text||"").join("").replace(/```json[\s\S]?/g,"").replace(/```/g,"").trim();
-      plan = JSON.parse(raw);
+      plan = readJSONObject(raw);
     } catch(e) {
       plan = buildFallbackPlan(userMsg);
       addLog("Using fallback plan: " + e.message);
@@ -7207,7 +7239,7 @@ Keep replies short and direct. Use **bold** for company names and key points.`;
           useSearch, sys, step.module.toUpperCase(),
           (m) => addLog(m)
         );
-        const raw = extractJSON(blocks);
+        const raw = await extractJSONOrAskAgain(provider,apiKey,blocks,"AGENT");
         results = Array.isArray(raw) ? raw : [];
         addLog(`✓ ${results.length} results found`);
       } catch(e) {
@@ -7255,7 +7287,7 @@ Keep replies short and direct. Use **bold** for company names and key points.`;
             const retryStep = {...step, geography: broaderGeo};
             const {prompt:rp, sys:rs, useSearch:ru} = buildScanPrompt(retryStep, userMsg, requestedCount);
             const retryBlocks = await callLLM(provider, apiKey, [{role:"user", content:rp}], ru, rs, step.module.toUpperCase()+"_RETRY", (m)=>addLog(m));
-            const retryRaw = extractJSON(retryBlocks);
+            const retryRaw = await extractJSONOrAskAgain(provider,apiKey,retryBlocks,"AGENT");
             const retryResults = (Array.isArray(retryRaw) ? retryRaw : []).slice(0, requestedCount || 6).map((r,idx2)=>({
               ...r, id:"va-"+step.module+"-r-"+Date.now()+"-"+idx2, source:step.module, scannedAt:new Date().toISOString(), vibeScanned:true
             }));
@@ -8202,7 +8234,7 @@ Use 1 module unless user explicitly asks for 2. Default geography: user's profil
     try {
       const planBlocks = await callLLM(provider, apiKey, [{role:"user",content:planPrompt}], [], "You are a JSON API. Return ONLY raw JSON, no markdown.", "PLAN", null);
       const raw = planBlocks.map(b=>b.text||"").join("").replace(/```json[\s\S]*?/g,"").replace(/```/g,"").trim();
-      plan = JSON.parse(raw);
+      plan = readJSONObject(raw);
       // Drop any steps for hidden modules (defensive)
       if(plan&&Array.isArray(plan.steps)) plan.steps=plan.steps.filter(s=>!hidden.includes(s.module));
     } catch(e) {
