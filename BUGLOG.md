@@ -26,3 +26,10 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 - Fixed: The round assistant button covered the last row of long pages and the Vault's document; pages now leave room under it.
 - Fixed: Control Tower's last funnel band is solid green, Settings' screen icons sit in grey tiles, the Agent welcome sits below the waves, and the Vault's warm-intro "You" box now shows your name — all as drawn.
 - Fixed: On a phone, Home's rows had no buttons; they now show the row's action and Open under the words.
+
+## Lead-finding improvements (14 Dec 2026)
+- Fixed: Saving the same company twice was possible when its name was written slightly differently ("Nordvik Logistik AB" and "Nordvik Logistik"), on all five search screens and the Agent's Save all. One name match now guards every save.
+- Fixed: Removing a company left its open Calendar steps behind, so Home kept listing them as overdue for a company no longer in the Pipeline. They now go with it; done ones stay as history.
+- Fixed: On app start each search list quietly dropped results already saved, using a different rule from the screen, so a company "already in your Pipeline" appeared after a scan and vanished after a refresh. The list now keeps it, marked.
+- Fixed (Deep Check of this build): Pipeline List view lacked the last touch, Follow up and the pilot; a pilot with no goals could never get any; "Open in Pipeline" did not land on the card; the found count disagreed with the tab; emails sent before this change never got their next step; the weekly news check would have run without web search on ChatGPT/Gemini (now Claude only, said in Settings); a finished pilot read "Week 8 of 8"; a paying pilot later removed counted as lost; "Never" from a Saved tab did not hide the company from that screen's Found list.
+- Fixed (Shortcut check): an older result with no words kept from its page showed the AI's own one-line summary in quote marks, as if read on the page; it now says "AI's summary:". The pilot sheet missed a check-in booked by hand in the Calendar; it now lists it.
