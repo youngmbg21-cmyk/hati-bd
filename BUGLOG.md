@@ -63,3 +63,7 @@ Append only. One line per bug found or fixed: date, what was wrong, what was don
 - Fixed: the Agent's two plan readers and its router used a bare reader, so a small slip silently dropped to the fallback plan. They now use the repairing reader.
 - Fixed: a value written as \"cold\" next to a correctly quoted sentence needed a retry; a narrower repair now fixes it on the spot.
 - Fixed: if the retry itself failed (busy, 429), the raw error showed with no word that it was a retry. It now says so.
+
+## Warm Intros: Highlights + signposts (14 Dec 2026, the owner's pick)
+- Built: the route line now carries a short label ("no confirmed link", or who the link runs through); the full route words sit under each person in Key contacts as "🔗 How to reach them", with "💡 Why them" beside; sections carry an emoji; the AI marks at most two key phrases a text in colour (green opening, amber timing, red caution, violet another way in) and names/numbers in bold. Old answers keep working (no colour, label from the first sentence).
+- Fixed on the way: the route sentence could only be read by hovering (cut off with "…" on the line). The printed page and "Copy" read the same words, with the marks drawn in print and taken out of copied text; the Agent reads plain words.

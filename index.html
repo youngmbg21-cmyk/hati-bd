@@ -3960,21 +3960,56 @@ const printHati = (html) => {
   w.document.write(typeof DOMPurify!=="undefined"?DOMPurify.sanitize(dressed,{WHOLE_DOCUMENT:true,ADD_TAGS:["style","meta","link"],ADD_ATTR:["target"]}):dressed);
   w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
 };
+// ─── WARM INTROS: THE AI'S MARKS ──────────────────────────────────────────────
+// The AI may mark a few words: [g:…] an opening, [a:…] timing or a first step, [r:…] a caution,
+// [v:…] another way in, **…** a name or number. At most two colours a text; the rest read bold.
+// Drawn as React elements (never HTML), and taken out wherever the words leave the page as text.
+const WARM_HL = {g:"green",a:"amber",r:"ruby",v:"violet"};
+const WARM_MARK_RE = /\[([garv]):([^\[\]\n]{1,200})\]|\*\*([^*\n]{1,160})\*\*/g;
+const warmParts = (s) => {
+  const str=String(s==null?"":s), out=[]; let m,last=0,hl=0; WARM_MARK_RE.lastIndex=0;
+  while((m=WARM_MARK_RE.exec(str))){
+    if(m.index>last) out.push({k:"t",x:str.slice(last,m.index)});
+    if(m[1]){ hl++; out.push({k:hl<=2?m[1]:"b",x:m[2]}); } else out.push({k:"b",x:m[3]});
+    last=WARM_MARK_RE.lastIndex;
+  }
+  if(last<str.length) out.push({k:"t",x:str.slice(last)});
+  return out;
+};
+const warmPlain = (s) => warmParts(s).map(p=>p.x).join("");
+const warmPlainOf = (a) => a&&typeof a==="object" ? (Array.isArray(a)?a.map(warmPlainOf):Object.fromEntries(Object.entries(a).map(([k,v])=>[k,warmPlainOf(v)]))) : (typeof a==="string"?warmPlain(a):a);
+const WarmText = ({s,t}) => <>{warmParts(s).map((p,i)=>p.k==="t"?<React.Fragment key={i}>{p.x}</React.Fragment>:p.k==="b"?<b key={i} style={{fontWeight:600,color:t.text}}>{p.x}</b>:<span key={i} style={{background:ST[WARM_HL[p.k]].bg,color:ST[WARM_HL[p.k]].fg,borderRadius:5,padding:"1px 5px",fontWeight:500,WebkitBoxDecorationBreak:"clone",boxDecorationBreak:"clone"}}>{p.x}</span>)}</>;
+// The same marks on a printed page (a standalone page: literal colours, every word escaped).
+const warmMarkHtml = (s) => warmParts(s).map(p=>p.k==="t"?hpEsc(p.x):p.k==="b"?"<strong>"+hpEsc(p.x)+"</strong>":"<span style=\"background:"+ST[WARM_HL[p.k]].bg+";color:"+ST[WARM_HL[p.k]].fg+";border-radius:4px;padding:0 4px\">"+hpEsc(p.x)+"</span>").join("");
+// The route line carries a SHORT label; the rest of the route's words go under the person in Key contacts.
+const WARM_NO_LINK_RE = /^(you have )?no (confirmed |known |direct |clear )?(link|connection|route)/i;
+const warmRoute = (c) => {
+  const path=String((c&&c.connectionPath)||"").trim(), via=warmPlain((c&&c.via)||"").trim();
+  const m=path.match(/^([\s\S]*?[.!?])(?:\s+([\s\S]*))?$/);
+  const first=m?m[1]:path, rest=m?(m[2]||""):"";
+  // "You have no confirmed link." is said once, on the line; never again under the person.
+  const noLinkFirst=!!path&&WARM_NO_LINK_RE.test(warmPlain(first));
+  if(via) return {label:WARM_NO_LINK_RE.test(via)?"no confirmed link":via, rest:noLinkFirst?rest:path};
+  if(!path) return {label:"no confirmed link", rest:""};
+  if(noLinkFirst) return {label:"no confirmed link", rest};
+  const f=warmPlain(first).replace(/[.!?]$/,"");
+  return f.length<=48 ? {label:f, rest} : {label:"how, below", rest:path};
+};
 // The warm-intro answer as one printed page — used by Warm Intros, the pop-up and the Vault.
 const warmPrintHtml = (a, target, opts={}) => {
   const tone = {hot:["#E3F1E8","#1F6B45"],warm:["#E3F1E8","#1F6B45"],cold:["#F2F2F5","#6E6E73"]};
-  const contacts = (a.keyContacts||[]).filter(c=>c&&c.name).map(c=>{const tn=tone[c.warmthLevel]||tone.cold;return `<div class="hp-sheet"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${hpEsc(c.name)}</strong><span class="hp-badge" style="background:${tn[0]};color:${tn[1]}">${hpEsc(statusWord(c.warmthLevel||"cold"))}</span></div><div style="font-size:13px;color:#6E6E73">${hpEsc(c.role)}</div>${c.connectionPath?`<div style="font-size:13.5px;margin-top:4px"><span style="color:#6E6E73">Path: </span>${hpEsc(c.connectionPath)}</div>`:""}${c.rationale?`<div style="font-size:13px;color:#6E6E73;margin-top:2px">${hpEsc(c.rationale)}</div>`:""}</div>`;}).join("");
-  const list = (arr,tag) => (arr||[]).filter(Boolean).length?`<${tag} style="margin:0;padding-left:18px">${arr.filter(Boolean).map(x=>`<li style="margin-bottom:4px">${hpEsc(x)}</li>`).join("")}</${tag}>`:"";
+  const contacts = (a.keyContacts||[]).filter(c=>c&&c.name).map(c=>{const tn=tone[c.warmthLevel]||tone.cold;return `<div class="hp-sheet"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${hpEsc(warmPlain(c.name))}</strong><span class="hp-badge" style="background:${tn[0]};color:${tn[1]}">${hpEsc(statusWord(c.warmthLevel||"cold"))}</span></div><div style="font-size:13px;color:#6E6E73">${hpEsc(warmPlain(c.role))}</div>${c.connectionPath?`<div style="font-size:13.5px;margin-top:4px"><span style="color:#6E6E73">🔗 How to reach them: </span>${warmMarkHtml(c.connectionPath)}</div>`:""}${c.rationale?`<div style="font-size:13.5px;margin-top:2px"><span style="color:#6E6E73">💡 Why them: </span>${warmMarkHtml(c.rationale)}</div>`:""}</div>`;}).join("");
+  const list = (arr,tag) => (arr||[]).filter(Boolean).length?`<${tag} style="margin:0;padding-left:18px">${arr.filter(Boolean).map(x=>`<li style="margin-bottom:4px">${warmMarkHtml(x)}</li>`).join("")}</${tag}>`:"";
   const day = new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"});
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${hpEsc(opts.title||("Warm paths into "+target))}</title></head><body>
 <h1>Warm paths into ${hpEsc(target)}</h1>
 <p class="meta">${[opts.region,day].filter(Boolean).map(hpEsc).join(" · ")}</p>
-${a.targetSummary?`<div class="hp-sheet">${hpEsc(a.targetSummary)}</div>`:""}
+${a.targetSummary?`<div class="hp-sheet">${warmMarkHtml(a.targetSummary)}</div>`:""}
 ${contacts?`<h2>Who can introduce you</h2>${contacts}`:""}
-${a.recommendedApproach?`<h2>How to go about it</h2><div class="hp-sheet" style="background:#F1F6F3;border-color:#D5E6DC">${hpEsc(a.recommendedApproach)}</div>`:""}
+${a.recommendedApproach?`<h2>How to go about it</h2><div class="hp-sheet" style="background:#F1F6F3;border-color:#D5E6DC">${warmMarkHtml(a.recommendedApproach)}</div>`:""}
 ${list(a.networkAngles,"ol")?`<h2>Network angles</h2>${list(a.networkAngles,"ol")}`:""}
 ${list(a.icebreakers,"ul")?`<h2>Conversation starters</h2>${list(a.icebreakers,"ul")}`:""}
-${(a.mutualOrgs||[]).filter(Boolean).length?`<h2>Shared organisations</h2><p>${a.mutualOrgs.filter(Boolean).map(hpEsc).join(" · ")}</p>`:""}
+${(a.mutualOrgs||[]).filter(Boolean).length?`<h2>Shared organisations</h2><p>${a.mutualOrgs.filter(Boolean).map(x=>hpEsc(warmPlain(x))).join(" · ")}</p>`:""}
 <p class="hp-foot">Made by HaTi BD${opts.me?" for "+hpEsc(opts.me):""}. An AI estimate: check each path before you use it.</p>
 </body></html>`;
 };
@@ -3983,48 +4018,58 @@ const WARM_TONE = {hot:"green",warm:"green",cold:"gray"};
 const WarmAnswer = ({t, a, me, company, onSaveContact, isMobile}) => {
   if(!a) return null;
   const contacts=(a.keyContacts||[]).filter(c=>c&&c.name);
-  const H5=({children})=><div style={{fontSize:13.5,fontWeight:500,color:t.text,margin:"0 0 6px"}}>{children}</div>;
+  const H5=({e,children})=><div style={{fontSize:14,fontWeight:500,color:t.text,margin:"0 0 8px"}}><span aria-hidden="true" style={{marginRight:6}}>{e}</span>{children}</div>;
   const box={border:"1px solid "+t.border,borderRadius:10,padding:"8px 12px",display:"flex",gap:9,alignItems:"center",background:t.card,minWidth:0,flexShrink:0,maxWidth:isMobile?"100%":260};
-  const sec={borderTop:"1px solid "+t.border,padding:"10px 0",minWidth:0};
+  const sec={borderTop:"1px solid "+t.border,padding:"12px 0",minWidth:0};
+  const whoW=isMobile?{}:{width:260};
+  const ln={fontSize:13,color:t.textMuted,lineHeight:1.65,margin:"5px 0 0"};
+  const lbl={fontWeight:500,color:t.text};
   return (
     <div>
-      {a.targetSummary&&<p style={{fontSize:14,color:t.textMuted,lineHeight:1.6,margin:"0 0 6px"}}>{a.targetSummary}</p>}
+      {a.targetSummary&&<p style={{fontSize:14,color:t.textMuted,lineHeight:1.6,margin:"0 0 6px"}}><WarmText t={t} s={a.targetSummary}/></p>}
       {contacts.map((c,i)=>{
         const cold=!(c.warmthLevel==="hot"||c.warmthLevel==="warm");
+        const r=warmRoute(c);
         return (
           <div key={i} style={{display:"flex",alignItems:"center",margin:i?"8px 0 0":"14px 0 0",flexWrap:isMobile?"wrap":"nowrap",gap:isMobile?6:0}}>
             <div style={{...box,background:PAL.isLight?"#1D1D1F":t.input,borderColor:PAL.isLight?"#1D1D1F":t.border}}>
               <div><b style={{display:"block",fontSize:13.5,fontWeight:500,color:PAL.isLight?"#fff":t.text}}>You</b>{me&&<span style={{fontSize:12,color:PAL.isLight?"#C7C7CC":t.textDim}}>{me}</span>}</div>
             </div>
-            <div title={c.connectionPath||""} style={{flex:1,minWidth:isMobile?"100%":60,textAlign:"center",fontSize:12,color:t.textDim,position:"relative",padding:"0 6px"}}>
+            <div style={{flex:1,minWidth:isMobile?"100%":60,textAlign:"center",fontSize:12,color:cold?t.textDim:ST.green.fg,position:"relative",padding:"0 6px"}}>
               <span aria-hidden="true" style={{position:"absolute",left:0,right:0,top:"50%",borderTop:"1.5px "+(cold?"dashed "+(PAL.isLight?"#D1D1D6":t.border):"solid "+ST.green.dot)}}/>
-              <em style={{position:"relative",background:t.card,padding:"0 8px",fontStyle:"normal",display:"inline-block",maxWidth:"100%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"middle"}}>{c.connectionPath||(cold?"no one in between":"connected")}</em>
+              <em style={{position:"relative",background:t.card,padding:"0 8px",fontStyle:"normal",display:"inline-block",maxWidth:"100%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"middle"}}>{r.label}</em>
             </div>
-            <div style={{...box,borderColor:PAL.isLight?"#B5CDC1":t.accent+"55",background:PAL.isLight?"#EEF3F0":t.accentDim}}>
+            <div style={{...box,...whoW,borderColor:PAL.isLight?"#B5CDC1":t.accent+"55",background:PAL.isLight?"#EEF3F0":t.accentDim}}>
               <Mono name={c.name} sm/>
-              <div style={{minWidth:0}}><b style={{display:"block",fontSize:13.5,fontWeight:500,color:t.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.name}</b><span style={{fontSize:12,color:t.textDim,display:"block",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{[c.role,company].filter(Boolean).join(", ")}</span></div>
+              <div style={{minWidth:0}}><b style={{display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",fontSize:13.5,fontWeight:500,color:t.text,lineHeight:1.3}}>{warmPlain(c.name)}</b>{c.role&&<span style={{fontSize:12,color:t.textDim,display:"block",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{warmPlain(c.role)}</span>}</div>
             </div>
             <Badge tone={WARM_TONE[c.warmthLevel]||"gray"} style={{marginLeft:8}}>{statusWord(c.warmthLevel||"cold")}</Badge>
           </div>
         );
       })}
-      <div style={{display:"grid",gridTemplateColumns:isMobile?"minmax(0,1fr)":"minmax(0,1fr) minmax(0,1fr)",gap:"0 28px",marginTop:12}}>
-        {contacts.length>0&&<div style={sec}><H5>Key contacts</H5>
-          {contacts.map((c,i)=>(
-            <div key={i} style={{padding:"4px 0"}}>
-              <div style={{display:"flex",gap:9,alignItems:"center",fontSize:13}}>
+      <div style={{display:"grid",gridTemplateColumns:isMobile?"minmax(0,1fr)":"minmax(0,1fr) minmax(0,1fr)",gap:"0 32px",marginTop:16}}>
+        {contacts.length>0&&<div style={sec}><H5 e="👥">Key contacts</H5>
+          {contacts.map((c,i)=>{
+            const r=warmRoute(c);
+            return (
+              <div key={i} style={{display:"flex",gap:10,padding:"7px 0"}}>
                 <Mono name={c.name} sm/>
-                <div style={{minWidth:0,flex:1}}>{c.name}{c.role&&<span style={{color:t.textDim,fontSize:12.5}}> · {c.role}</span>}</div>
-                {onSaveContact&&<button onClick={()=>onSaveContact(c)} style={{...btnOf(t,"link"),fontSize:12.5}}>Save contact</button>}
+                <div style={{minWidth:0,flex:1}}>
+                  <div style={{display:"flex",gap:10,alignItems:"baseline",justifyContent:"space-between",fontSize:13.5}}>
+                    <div style={{minWidth:0}}><b style={{fontWeight:600,color:t.text}}>{warmPlain(c.name)}</b>{c.role&&<span style={{color:t.textDim,fontSize:12.5}}> · {warmPlain(c.role)}</span>}</div>
+                    {onSaveContact&&<button onClick={()=>onSaveContact({...c,name:warmPlain(c.name),role:warmPlain(c.role)})} style={{...btnOf(t,"link"),fontSize:12.5,flexShrink:0}}>Save contact</button>}
+                  </div>
+                  {r.rest&&<p style={ln}><span style={lbl}>🔗 How to reach them</span> · <WarmText t={t} s={r.rest}/></p>}
+                  {c.rationale&&<p style={ln}><span style={lbl}>💡 Why them</span> · <WarmText t={t} s={c.rationale}/></p>}
+                </div>
               </div>
-              {c.rationale&&<div style={{fontSize:12.5,color:t.textMuted,lineHeight:1.5,margin:"3px 0 0 35px"}}>{c.rationale}</div>}
-            </div>
-          ))}
+            );
+          })}
         </div>}
-        {a.recommendedApproach&&<div style={sec}><H5>Recommended approach</H5><p style={{fontSize:13,color:t.textMuted,margin:0,lineHeight:1.6}}>{a.recommendedApproach}</p></div>}
-        {(a.icebreakers||[]).filter(Boolean).length>0&&<div style={sec}><H5>Conversation starters</H5><ul style={{margin:0,paddingLeft:16}}>{a.icebreakers.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.6}}>{x}</li>)}</ul></div>}
-        {(a.networkAngles||[]).filter(Boolean).length>0&&<div style={sec}><H5>Network angles</H5><ol style={{margin:0,paddingLeft:18}}>{a.networkAngles.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.6}}>{x}</li>)}</ol></div>}
-        {(a.mutualOrgs||[]).filter(Boolean).length>0&&<div style={sec}><H5>Shared organisations</H5><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{a.mutualOrgs.filter(Boolean).map((o,i)=><span key={i} style={chipOf(t,false,true)}>{o}</span>)}</div></div>}
+        {a.recommendedApproach&&<div style={sec}><H5 e="🧭">Recommended approach</H5><p style={{fontSize:13.5,color:t.textMuted,margin:0,lineHeight:1.7}}><WarmText t={t} s={a.recommendedApproach}/></p></div>}
+        {(a.icebreakers||[]).filter(Boolean).length>0&&<div style={sec}><H5 e="💬">Conversation starters</H5><ul style={{margin:0,padding:0,listStyle:"none"}}>{a.icebreakers.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.65,margin:"0 0 6px",paddingLeft:24,position:"relative"}}><span aria-hidden="true" style={{position:"absolute",left:0}}>💬</span><WarmText t={t} s={x}/></li>)}</ul></div>}
+        {(a.networkAngles||[]).filter(Boolean).length>0&&<div style={sec}><H5 e="🕸️">Network angles</H5><ol style={{margin:0,paddingLeft:18}}>{a.networkAngles.filter(Boolean).map((x,i)=><li key={i} style={{fontSize:13,color:t.textMuted,lineHeight:1.65,marginBottom:6}}><WarmText t={t} s={x}/></li>)}</ol></div>}
+        {(a.mutualOrgs||[]).filter(Boolean).length>0&&<div style={sec}><H5 e="🏢">Shared organisations</H5><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{a.mutualOrgs.filter(Boolean).map((o,i)=><span key={i} style={chipOf(t,false,true)}>{warmPlain(o)}</span>)}</div></div>}
       </div>
     </div>
   );
@@ -4076,8 +4121,8 @@ IMPORTANT — ${strategy.avoid}
 Write everything from MY perspective — I am the one seeking the introduction. Use "you" when referring to me. For example: "You likely know Stephen through your time at BMI Group..." not "Young knows Stephen through...".
 
 Return ONLY valid JSON:
-{"targetSummary":"2 sentence summary of target and why relevant for this specific opportunity type","keyContacts":[{"name":"Contact name","role":"Their role","connectionPath":"How you likely know them or can reach them — written directly to me","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your specific ${sourceLabel} goal"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
-Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
+{"targetSummary":"2 sentence summary of target and why relevant for this specific opportunity type","keyContacts":[{"name":"Contact name","role":"Their role","connectionPath":"How you likely know them or can reach them — written directly to me","via":"3-6 words naming who or what the link runs through, e.g. via Per Nilsson, ex-DHL — or exactly: no confirmed link","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your specific ${sourceLabel} goal"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
+Return 2-4 key contacts relevant to the ${sourceLabel} goal. In connectionPath, rationale, recommendedApproach, icebreakers, networkAngles and targetSummary you may mark AT MOST TWO short key phrases per text: [g:phrase] for an opening or good sign, [a:phrase] for timing or a step to take first, [r:phrase] for a caution, [v:phrase] for another way in; put key names and numbers in **double asterisks**. Never mark name, role or via. OUTPUT ONLY JSON.`;
     try {
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
@@ -4960,7 +5005,7 @@ const DocumentVaultModule = ({t, isMobile, vault, setVault, onRegenerate, onGo, 
     let text = doc.content||"";
     if (doc.contentType === "network-intel") {
       try {
-        const a = JSON.parse(text||"{}");
+        const a = warmPlainOf(JSON.parse(text||"{}"));
         text = [doc.title, a.targetSummary,
           (a.keyContacts||[]).length ? "Key contacts\n"+a.keyContacts.map(c=>"- "+[c.name,c.role].filter(Boolean).join(", ")+(c.warmthLevel?" ("+c.warmthLevel+")":"")+(c.connectionPath?"\n  Path: "+c.connectionPath:"")+(c.rationale?"\n  "+c.rationale:"")).join("\n") : "",
           a.recommendedApproach ? "Recommended approach\n"+a.recommendedApproach : "",
@@ -5712,8 +5757,8 @@ IMPORTANT — ${strategy.avoid}
 Write everything from MY perspective. Use "you" when referring to me. For example: "You likely know this contact through your time at..." not "Young knows this contact through...".
 
 Return ONLY valid JSON:
-{"targetSummary":"2 sentence summary of target and why relevant for this ${sourceLabel} goal","keyContacts":[{"name":"Contact name","role":"Their role at the target","connectionPath":"How you likely know them or can reach them — written to me directly","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your ${sourceLabel} goal specifically"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
-Return 2-4 key contacts relevant to the ${sourceLabel} goal. OUTPUT ONLY JSON.`;
+{"targetSummary":"2 sentence summary of target and why relevant for this ${sourceLabel} goal","keyContacts":[{"name":"Contact name","role":"Their role at the target","connectionPath":"How you likely know them or can reach them — written to me directly","via":"3-6 words naming who or what the link runs through, e.g. via Per Nilsson, ex-DHL — or exactly: no confirmed link","warmthLevel":"hot|warm|cold","rationale":"Why this connection works for your ${sourceLabel} goal specifically"}],"networkAngles":["angle 1 specific to ${sourceLabel} context","angle 2","angle 3","angle 4"],"recommendedApproach":"Best intro strategy for this ${sourceLabel} opportunity — 2-3 sentences using you/your","icebreakers":["conversation starter specific to ${sourceLabel} context","icebreaker 2","icebreaker 3"],"mutualOrgs":["Shared organisation or forum 1","2"]}
+Return 2-4 key contacts relevant to the ${sourceLabel} goal. In connectionPath, rationale, recommendedApproach, icebreakers, networkAngles and targetSummary you may mark AT MOST TWO short key phrases per text: [g:phrase] for an opening or good sign, [a:phrase] for timing or a step to take first, [r:phrase] for a caution, [v:phrase] for another way in; put key names and numbers in **double asterisks**. Never mark name, role or via. OUTPUT ONLY JSON.`;
     try {
       const useSearch=provider==="claude"?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[];
       const blocks=await callLLM(provider,apiKey,[{role:"user",content:prompt}],useSearch,"You are a JSON API. Search the web and return only raw JSON, no markdown.","NETWORK",null);
@@ -8108,7 +8153,7 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
     const p=profile;
     const liveSaved=saved;
     const liveContext=chatContext;
-    const liveNiAnalysis=niAnalysis;
+    const liveNiAnalysis=warmPlainOf(niAnalysis);
     const liveNiTarget=niTarget;
 
     const profileSection=`${productContext(p)}
@@ -8183,7 +8228,7 @@ vaultData.slice(0,20).map(d=>"- "+d.title+" | "+d.type+(d.sourceOpportunity?" | 
     // Warm intros — from live React state
     const networkSection=liveNiAnalysis&&liveNiTarget?"WARM INTRO SEARCH LAST RUN:\nTarget: "+(liveNiTarget.name||liveNiTarget)+"\nKey contacts: "+((liveNiAnalysis.keyContacts||[]).slice(0,3).map(c=>c.name+" ("+c.role+", warmth: "+c.warmthLevel+")").join(", ")||"None identified")+"\nRecommended approach: "+(liveNiAnalysis.recommendedApproach||"Not set")+"\nNetwork angles: "+((liveNiAnalysis.networkAngles||[]).slice(0,3).join("; ")||"None")
     :"WARM INTROS: none open on the Warm Intros page right now.";
-    const keptWarm=liveSaved.filter(s=>s.networkAnalysis);
+    const keptWarm=liveSaved.filter(s=>s.networkAnalysis).map(s=>({...s,networkAnalysis:warmPlainOf(s.networkAnalysis)}));
     const keptWarmSection=keptWarm.length?"WARM PATHS KEPT ON PIPELINE CARDS:\n"+keptWarm.slice(0,15).map(s=>"- "+s.name+(s.networkAnalysedAt?" (found "+new Date(s.networkAnalysedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+")":"")+": "+((s.networkAnalysis.keyContacts||[]).slice(0,3).map(c=>c.name+" ("+(c.role||"")+", "+(c.warmthLevel||"")+")").join(", ")||"no route found")).join("\n"):"";
 
     const providerSection="AI CONFIGURATION:\nProvider: "+(provider||"claude")+"\nAPI key: "+(apiKey?"Configured":"Not configured");
