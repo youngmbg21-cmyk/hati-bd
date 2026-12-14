@@ -189,9 +189,9 @@ const SERIF = "'Source Serif 4',Georgia,serif";
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 const PROVIDERS = {
-  claude: { name:"Claude", placeholder:"sk-ant-api03-…", model:"claude-sonnet-4-5-20250929", get color(){return PAL.yellow} },
+  claude: { name:"Claude", placeholder:"sk-ant-api03-…", model:"claude-sonnet-5-5", thinking:{type:"between_tools"}, get color(){return PAL.yellow} },
   openai: { name:"ChatGPT", placeholder:"sk-proj-…", model:"gpt-4o", get color(){return PAL.emerald} },
-  gemini: { name:"Gemini", placeholder:"AIza…", model:"gemini-2.0-flash", color:"#4285f4" }
+  gemini: { name:"Gemini", placeholder:"AIza…", model:"gemini-3.5-flash", color:"#4285f4" }
 };
 
 // ─── CONTINENT + COUNTRY STRUCTURE ───────────────────────────────────────────
@@ -1210,6 +1210,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
     while(turns<6) {
       turns++;
       const body = {model:prov.model,max_tokens:6000,messages:msgs};
+      if(prov.thinking) body.thinking=prov.thinking;
       if(systemPrompt) body.system=systemPrompt;
       if(tools?.length) body.tools=tools;
       const res = await fetch("https://api.anthropic.com/v1/messages",{
@@ -1219,6 +1220,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
       });
       if(!res.ok){const e=await res.text();throw new Error("API "+res.status+": "+e);}
       const data = await res.json();
+      if(data.stop_reason==="refusal") throw new Error("Claude declined to answer this request.");
       const textBlocks = (data.content||[]).filter(b=>b.type==="text");
       if(textBlocks.length) allText=textBlocks;
       if(data.stop_reason==="tool_use") {
@@ -1239,7 +1241,7 @@ const callLLM = async (provider, apiKey, messages, tools, systemPrompt, label, o
   } else if(provider==="gemini") {
     const gMsgs=messages.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:typeof m.content==="string"?m.content:m.content.map(c=>c.text||"").join("\n")}]}));
     if(systemPrompt&&gMsgs.length) gMsgs[0].parts[0].text=systemPrompt+"\n\n"+gMsgs[0].parts[0].text;
-    const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+prov.model+":generateContent?key="+apiKey,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:gMsgs,generationConfig:{maxOutputTokens:6000}})});
+    const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+prov.model+":generateContent?key="+apiKey,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:gMsgs,generationConfig:{maxOutputTokens:16000}})});
     if(!res.ok){const e=await res.text();throw new Error("API "+res.status+": "+e);}
     const data=await res.json();
     const parts=((data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts)||[]).filter(p=>p.text);
@@ -1380,7 +1382,7 @@ const StreamingChatbot = ({apiKey, provider, systemPrompt, systemPromptBuilder, 
           const res=await fetch("https://api.anthropic.com/v1/messages",{
             method:"POST",
             headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
-            body:JSON.stringify({model:prov.model,max_tokens:4000,stream:true,system:resolvedSystemPrompt,tools:useSearch,messages:apiMsgs})
+            body:JSON.stringify({model:prov.model,max_tokens:4000,stream:true,system:resolvedSystemPrompt,tools:useSearch,messages:apiMsgs,...(prov.thinking?{thinking:prov.thinking}:{})})
           });
           if(!res.ok){const e=await res.text();throw new Error("API "+res.status+": "+e);}
           const reader=res.body.getReader(); const dec=new TextDecoder();
@@ -1406,10 +1408,12 @@ const StreamingChatbot = ({apiKey, provider, systemPrompt, systemPromptBuilder, 
                 textOpen=false;
               }
               if(evt.type==="message_delta") stopReason=evt.delta?.stop_reason;
+              if(evt.type==="error") throw new Error("API: "+(evt.error?.message||"stream error"));
             }
           }
+          if(stopReason==="refusal") throw new Error("Claude declined to answer this request.");
           if(stopReason==="tool_use"&&toolBlocks.length){
-            const ns=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:prov.model,max_tokens:100,system:resolvedSystemPrompt,tools:useSearch,messages:apiMsgs})});
+            const ns=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:prov.model,max_tokens:100,system:resolvedSystemPrompt,tools:useSearch,messages:apiMsgs,...(prov.thinking?{thinking:prov.thinking}:{})})});
             if(!ns.ok){const errText=await ns.text().catch(()=>"");throw new Error(`API error ${ns.status}: ${errText.slice(0,200)}`);}
             const nd=await ns.json();
             apiMsgs=[...apiMsgs,{role:"assistant",content:nd.content||[]},{role:"user",content:(nd.content||[]).filter(b=>b.type==="tool_use").map(b=>({type:"tool_result",tool_use_id:b.id,content:"Search done"}))}];
@@ -1426,7 +1430,7 @@ const StreamingChatbot = ({apiKey, provider, systemPrompt, systemPromptBuilder, 
       } else if(provider==="gemini"){
         const gMsgs=history.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:m.content}]}));
         if(gMsgs.length) gMsgs[0].parts[0].text=(systemPrompt||"")+"\n\n"+gMsgs[0].parts[0].text;
-        const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+prov.model+":streamGenerateContent?alt=sse&key="+apiKey,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:gMsgs,generationConfig:{maxOutputTokens:4000}})});
+        const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+prov.model+":streamGenerateContent?alt=sse&key="+apiKey,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:gMsgs,generationConfig:{maxOutputTokens:16000}})});
         if(!res.ok){const e=await res.text();throw new Error("API "+res.status+": "+e);}
         const reader=res.body.getReader();const dec=new TextDecoder();let buf="";
         while(true){const{done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split("\n");buf=lines.pop();for(const line of lines){if(!line.startsWith("data: "))continue;const raw=line.slice(6).trim();try{const e=JSON.parse(raw);const parts=(e.candidates&&e.candidates[0]&&e.candidates[0].content&&e.candidates[0].content.parts)||[];parts.forEach(p=>{if(p.text)append(p.text);});}catch{}}}
@@ -2450,7 +2454,7 @@ Be honest in riskFactor — I would rather know now than after three meetings. O
 };
 
 // ─── MODULE: COMMAND CENTER ────────────────────────────────────────────────────
-const CommandCenter = ({signals,signalBusy,onSignalRun,onSignalLog,onOpenChat,t,profile,saved,isMobile,setActiveModule,apiKey,provider,profileComplete,gatedModules,activityLog,contacts,calendarEvents,saveToVault,hiddenModules,onOpenDocs,onSchedule}) => {
+const CommandCenter = ({onLockedGo,lockedWhy,signals,signalBusy,onSignalRun,onSignalLog,onOpenChat,t,profile,saved,isMobile,setActiveModule,apiKey,provider,profileComplete,gatedModules,activityLog,contacts,calendarEvents,saveToVault,hiddenModules,onOpenDocs,onSchedule}) => {
   const now=new Date();
   const hr=now.getHours();
   const greeting=hr<12?"Good morning":hr<17?"Good afternoon":"Good evening";
@@ -2891,9 +2895,9 @@ Name real companies from the pipeline. Prefer advancing a warm conversation over
             const when = formatLastScanned(storage.get(prefOf[m.key]+"-last-scanned"));
             const line = (n?n+" saved":"")+(n&&when?" · ":"")+(when?"scanned "+when:"")||"Not run yet";
             return (
-              <button key={m.key} onClick={()=>{ if(!locked) setActiveModule(m.key); }}
-                title={locked?"Fill in your Product Profile in Settings first":m.desc}
-                style={{...btn0,...sheetOf(t),padding:"10px 12px",textAlign:"left",display:"grid",gridTemplateColumns:"30px minmax(0,1fr)",gap:"2px 10px",alignItems:"center",cursor:locked?"not-allowed":"pointer",opacity:locked?0.45:1,color:t.text}}>
+              <button key={m.key} onClick={()=>{ if(locked) onLockedGo&&onLockedGo(); else setActiveModule(m.key); }}
+                title={locked?(lockedWhy||"Fill in your Product Profile in Settings first"):m.desc}
+                style={{...btn0,...sheetOf(t),padding:"10px 12px",textAlign:"left",display:"grid",gridTemplateColumns:"30px minmax(0,1fr)",gap:"2px 10px",alignItems:"center",cursor:"pointer",opacity:locked?0.45:1,color:t.text}}>
                 <span style={{gridRow:"1 / 3",width:30,height:30,borderRadius:8,background:PAL.isLight?startTiles[m.key]:t.input,display:"flex",alignItems:"center",justifyContent:"center",fontSize:15}}>{m.icon}</span>
                 <span style={{fontSize:14,fontWeight:500,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{m.label}</span>
                 <span style={{fontSize:12,color:t.textDim,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{line}</span>
@@ -5191,7 +5195,7 @@ const ContactsModule = ({t, isMobile, contacts, setContacts, activityLog, saved,
 // ─── SINGLE COUNTRY DROPDOWN ─────────────────────────────────────────────────
 
 // ─── MODULE: SETTINGS ─────────────────────────────────────────────────────────
-const SettingsModule = ({signals,setSignals,t,profile,setProfile,apiKey,setApiKey,provider,setProvider,isMobile,isNewUser,hiddenModules,setHiddenModules}) => {
+const SettingsModule = ({settingsGo,signals,setSignals,t,profile,setProfile,apiKey,setApiKey,provider,setProvider,isMobile,isNewUser,hiddenModules,setHiddenModules}) => {
   const [showKey,setShowKey]=useState(false);
   const [localProfile,setLocalProfile]=useState(profile);
   const [saved,setSaved]=useState(false);
@@ -5263,6 +5267,17 @@ const SettingsModule = ({signals,setSignals,t,profile,setProfile,apiKey,setApiKe
     el.scrollIntoView({behavior:"smooth",block:"start"});
     if(c.f){ const box=el.querySelector('[data-f="'+c.f+'"]'); if(box) setTimeout(()=>box.focus({preventScroll:true}),400); }
   };
+  // A locked menu item sends the reader here: land on the first thing still missing.
+  useEffect(()=>{
+    if(!settingsGo||!settingsGo.go) return;
+    const c=PROFILE_CHECKS.find(x=>x.k===settingsGo.go);
+    if(!c) return;
+    const tm=setTimeout(()=>{
+      const sec=document.getElementById(c.go); const box=sec&&c.f&&sec.querySelector("[data-f=\""+c.f+"\"]");
+      if(box){ box.scrollIntoView({block:"center"}); box.focus({preventScroll:true}); } else fillGo(c);
+    },120);
+    return ()=>clearTimeout(tm);
+  },[settingsGo&&settingsGo.n]);
   const [dropOn,setDropOn]=useState(false);
   const takeFile=(file)=>handleFileUpload({target:{files:[file]}});
   const Toggle=({on,disabled,onClick,label})=>(
@@ -7682,6 +7697,7 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
   const t=THEMES[theme];
   applyPal(theme);
   const [activeModule,setActiveModule]=useState(startOnSettings?"settings":"home");
+  const [settingsGo,setSettingsGo]=useState(null);
   const [hiddenModules,setHiddenModulesRaw]=useState(()=>{
     const stored=storage.get("oos-hidden-modules");
     return Array.isArray(stored)?stored.filter(k=>["board","hustle","exec"].includes(k)):[];
@@ -8237,15 +8253,18 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
   // ── Profile completeness gate ──
   const gatedModules = ["board","venture","hustle","deal","network","vibe"].filter(m=>!hiddenModules.includes(m));
   const profileGate = {
-    apiKey:        {ok: !!apiKey,                                                          label:"AI key"},
-    product:       {ok: !!(profile.productSummary||"").trim(),                             label:"What HaTi does"},
-    problem:       {ok: !!(profile.problemSolved||"").trim(),                              label:"The problem it solves"},
-    pilot:         {ok: !!(profile.pilotOffer||"").trim(),                                 label:"What a pilot involves"},
-    regions:       {ok: (profile.regions||[]).length > 0,                                  label:"At least one target country"},
+    apiKey:        {ok: !!apiKey,                                                          label:"AI key", go:"ai"},
+    product:       {ok: !!(profile.productSummary||"").trim(),                             label:"What HaTi does", go:"does"},
+    problem:       {ok: !!(profile.problemSolved||"").trim(),                              label:"The problem it solves", go:"problem"},
+    pilot:         {ok: !!(profile.pilotOffer||"").trim(),                                 label:"Pilot offer", go:"pilot"},
+    regions:       {ok: (profile.regions||[]).length > 0,                                  label:"Target countries", go:"where"},
   };
   const gateItems = Object.values(profileGate);
   const profileComplete = gateItems.every(g=>g.ok);
   const missingItems = gateItems.filter(g=>!g.ok).map(g=>g.label);
+  // A locked place says what unlocks it, and a press takes you there: Settings, on the first missing item.
+  const lockedWhy = "Unlocks when Settings has: "+missingItems.join(", ");
+  const lockedGo = ()=>{ const miss=gateItems.find(g=>!g.ok); setSettingsGo(p=>({go:miss?miss.go:"does",n:((p&&p.n)||0)+1})); setActiveModule("settings"); };
 
   const activeM=modules.find(m=>m.key===activeModule&&!m.divider)||modules[0];
   const moduleColor=activeM.color;
@@ -8264,7 +8283,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
       color:locked?t.textDim:on?(PAL.isLight?t.text:m.color):t.textMuted,
       fontSize:14,fontWeight:500,
       opacity:locked?0.45:1,
-      cursor:locked?"not-allowed":"pointer",
+      cursor:"pointer",
     };
   };
   // What each place in the menu counts, and which are busy scanning. One list, drawn by the
@@ -8280,7 +8299,7 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
     const on = activeModule===m.key;
     const n = navCount[m.key]||0;
     return (
-      <button key={m.key} data-module={m.key} onClick={()=>{ if(locked) return; setActiveModule(m.key); if(afterPress) afterPress(); }} style={navItemStyle(m)} title={locked?"Complete your profile in Settings first":m.label}>
+      <button key={m.key} data-module={m.key} onClick={()=>{ if(locked) lockedGo(); else setActiveModule(m.key); if(afterPress) afterPress(); }} style={navItemStyle(m)} title={locked?lockedWhy:m.label}>
         {on&&PAL.isLight&&<span style={{position:"absolute",left:-8,top:8,bottom:8,width:3,borderRadius:"0 3px 3px 0",background:ST.green.dot}}/>}
         <span style={{width:18,textAlign:"center",fontSize:14,flexShrink:0}}>{m.icon}</span>
         <span style={{flex:1,minWidth:0,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{m.label}</span>
@@ -8375,11 +8394,11 @@ Reference their background (${(profile.highlights||[]).slice(0,1).join("")||prof
           {/* Single-column pages get their own scroll context */}
           {(activeModule==="home"||activeModule==="tower"||activeModule==="settings"||activeModule==="pipeline"||activeModule==="calendar"||activeModule==="vault"||activeModule==="contacts")&&
             <div key={activeModule} style={{flex:1,overflowY:"auto",minHeight:0,paddingBottom:isMobile?16:88}}>
-              {activeModule==="home"&&<CommandCenter signals={signals} signalBusy={signalBusy} onSignalRun={signalRun} onSignalLog={signalLogged} onOpenChat={(item)=>openChat(item)} t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem}/>}
+              {activeModule==="home"&&<CommandCenter onLockedGo={lockedGo} lockedWhy={lockedWhy} signals={signals} signalBusy={signalBusy} onSignalRun={signalRun} onSignalLog={signalLogged} onOpenChat={(item)=>openChat(item)} t={t} profile={profile} saved={saved} isMobile={isMobile} setActiveModule={setActiveModule} apiKey={apiKey} provider={provider} profileComplete={profileComplete} gatedModules={gatedModules} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} saveToVault={saveToVault} hiddenModules={hiddenModules} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem}/>}
               {activeModule==="tower"&&<ControlTowerModule lost={lost} t={t} isMobile={isMobile} saved={saved} activityLog={activityLog} contacts={contacts} calendarEvents={calendarEvents} setActiveModule={setActiveModule} hiddenModules={hiddenModules} profile={profile} onOpenChat={(item)=>openChat(item)} onOpenDocs={setDocGenItem}/>}
               {activeModule==="pipeline"&&<PipelineModule onSaveActivity={saveActivityEntry} onFollowSync={followStepSync} onRemoveAsk={setLostItem} calendarEvents={calendarEvents} onSaveEvents={saveCalendarEvents} t={t} saved={saved} setSaved={setSaved} isMobile={isMobile} onOpenChat={(item)=>openChat(item)} profile={profile} apiKey={apiKey} provider={provider} onOpenTax={setTaxPanelItem} onOpenNetwork={setNetworkPanelItem} onOpenDocs={setDocGenItem} onSchedule={setScheduleModalItem} onLogActivity={setActivityLogItem} activityLog={activityLog} hiddenModules={hiddenModules} onNavigateToSource={(item)=>{const tabMap={board:"saved",venture:"saved",hustle:"saved",deal:"saved",exec:"saved"};const modMap={board:"board",venture:"venture",hustle:"hustle",deal:"deal",exec:"exec"};const prefMap={board:"bs",venture:"vs",hustle:"sh",deal:"dm",exec:"es"};storage.set((prefMap[item.source]||"bs")+"-tab",tabMap[item.source]||"saved");setActiveModule(modMap[item.source]||"board");}}/>}
               {activeModule==="calendar"&&<CalendarModule t={t} isMobile={isMobile} events={calendarEvents} onSaveEvents={saveCalendarEvents} saved={saved} onScheduleItem={setScheduleModalItem} onNavigate={setActiveModule}/>}
-              {activeModule==="settings"&&<SettingsModule signals={signals} setSignals={setSignals} t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
+              {activeModule==="settings"&&<SettingsModule settingsGo={settingsGo} signals={signals} setSignals={setSignals} t={t} profile={profile} setProfile={p=>{setProfile(p);storage.set("oos-profile",p);}} apiKey={apiKey} setApiKey={setApiKey} provider={provider} setProvider={setProvider} isMobile={isMobile} isNewUser={startOnSettings} hiddenModules={hiddenModules} setHiddenModules={setHiddenModules}/>}
               {activeModule==="vault"&&<DocumentVaultModule onGo={setActiveModule} meName={profile.name} t={t} isMobile={isMobile} vault={vault} setVault={setVault} onRegenerate={(sourceItem)=>{setDocGenItem(sourceItem);}}/>}
               {activeModule==="contacts"&&<ContactsModule onGo={setActiveModule} t={t} isMobile={isMobile} contacts={contacts} setContacts={setContacts} activityLog={activityLog} saved={saved} onNavigateToNetwork={(company)=>{setNiFreeSearch(company);setActiveModule("network");}}/>}
             </div>
