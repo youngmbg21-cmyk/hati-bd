@@ -680,6 +680,32 @@ const storage = {
   gdel: (k) => { try { localStorage.removeItem(k); } catch {} }
 };
 
+// ─── WARM INTRO ANSWERS: THEIR OWN HOME ──────────────────────────────────────
+// A warm-intro answer is kept APART from the Pipeline (on this computer under "oos-warm", in the cloud one
+// document per company), so the Pipeline's single cloud document never outgrows the cloud's 1 MB limit.
+// The cards still read it: the App joins each card to its answer on the way in and splits it off on the way out.
+const warmKeyOf = (s) => s ? (s.id ? String(s.id) : (s.name ? "name:"+s.name : "")) : "";
+const warmSplit = (cards) => {
+  const moved = {};
+  const bare = (cards||[]).map(s => {
+    if(!s || typeof s!=="object" || !("networkAnalysis" in s || "networkAnalysedAt" in s)) return s;
+    const k = warmKeyOf(s);
+    if(!k) return s;   // nowhere to keep it apart: the answer stays on its card
+    const {networkAnalysis, networkAnalysedAt, ...rest} = s;
+    if(networkAnalysis) moved[k] = {analysis:networkAnalysis, at:networkAnalysedAt||null};
+    return rest;
+  });
+  return {bare, moved};
+};
+const warmJoin = (bare, store) => (bare||[]).map(s => { const w = store && store[warmKeyOf(s)]; return w && w.analysis ? {...s, networkAnalysis:w.analysis, networkAnalysedAt:w.at} : s; });
+// An incoming answer wins only when it is new here, or newer than the one kept.
+const warmWins = (inc, cur) => !!(inc && inc.analysis) && (!cur || (!!inc.at && (!cur.at || String(inc.at) > String(cur.at))));
+const warmMerge = (store, incoming) => {
+  const next = {...(store||{})}, changed = {};
+  for(const k in (incoming||{})) if(warmWins(incoming[k], next[k])) { next[k] = incoming[k]; changed[k] = incoming[k]; }
+  return {store:next, changed};
+};
+
 const DEFAULT_PROFILE = {
   // ── You (the person doing business development) ──
   name:"", title:"", location:"", summary:"", highlights:[], boardValue:"",
@@ -7856,19 +7882,53 @@ function HatiBD({initialProfile, onLogout, startOnSettings}) {
   const [provider,setProvider]=useState(()=>storage.get("oos-provider")||"claude");
   const [apiKey,setApiKey]=useState(()=>storage.get("oos-key")||"");
   const [profile,setProfile]=useState(()=>storage.get("oos-profile")||initialProfile||DEFAULT_PROFILE);
-  const [saved,setSavedRaw]=useState(()=>storage.get("oos-saved")||[]);
-  // Wrapped setSaved — every pipeline change auto-schedules a Firebase sync
+  // The Pipeline as stored (no warm answers on it) and the warm answers in their own home; `saved` joins them.
+  const [savedBare,setSavedRaw]=useState(()=>warmSplit(storage.get("oos-saved")||[]).bare);
+  const [warm,setWarm]=useState(()=>warmMerge(storage.get("oos-warm")||{}, warmSplit(storage.get("oos-saved")||[]).moved).store);
+  const warmRef=React.useRef(warm);
+  const savedBareRef=React.useRef(savedBare); savedBareRef.current=savedBare;
+  const saved=React.useMemo(()=>warmJoin(savedBare,warm),[savedBare,warm]);
+  useEffect(()=>{ storage.set("oos-warm", warm); },[warm]);
+  // The cloud copy of an answer counts only once it is CONFIRMED there (written, or read back) at least as new
+  // as ours. Until then the Pipeline's cloud document carries that answer as before, so nothing is ever lost.
+  const warmConfirmed=React.useRef({});
+  const warmIsConfirmed=(k,entry)=>{ const c=warmConfirmed.current; return (k in c) && String(c[k]||"")>=String((entry&&entry.at)||""); };
+  const warmConfirm=(all)=>{ for(const k in (all||{})) if(!warmIsConfirmed(k,all[k])) warmConfirmed.current[k]=all[k].at||""; };
+  const warmForCloud=(items)=>warmJoin(items,Object.fromEntries(Object.entries(warmRef.current).filter(([k,e])=>!warmIsConfirmed(k,e))));
+  const warmCloudPut=(k,entry)=>{
+    if(!window.HatiFirebase||!window.HatiFirebase.isSignedIn()||!window.HatiFirebase.saveWarm) return;
+    window.HatiFirebase.saveWarm(k,entry)
+      .then(()=>{ warmConfirm({[k]:entry}); schedulePipelineSync(savedBareRef.current); })   // now the Pipeline may drop it
+      .catch(e=>{ console.warn("[HaTi BD] Warm answer sync failed:",e); schedulePipelineSync(savedBareRef.current); });
+  };
+  const warmCloudDel=(k)=>{ if(window.HatiFirebase&&window.HatiFirebase.isSignedIn()&&window.HatiFirebase.deleteWarm) window.HatiFirebase.deleteWarm(k).catch(e=>console.warn("[HaTi BD] Warm answer delete failed:",e)); };
+  // The ONE writer of the warm store: new or newer answers in, answers of removed cards out.
+  const warmApply=(incoming,gone,fromCloud)=>{
+    const {store,changed}=warmMerge(warmRef.current,incoming);
+    const drop=(gone||[]).filter(k=>k in store);
+    drop.forEach(k=>{ delete store[k]; delete warmConfirmed.current[k]; });
+    if(!Object.keys(changed).length&&!drop.length) return;
+    warmRef.current=store; setWarm(store);
+    if(!fromCloud){ for(const k in changed) warmCloudPut(k,changed[k]); }
+    drop.forEach(warmCloudDel);
+  };
+  // Wrapped setSaved — every pipeline change auto-schedules a Firebase sync. Updaters see the joined cards;
+  // any warm answer on a card is moved to its own home, and a removed card takes its answer with it.
   const setSaved = React.useCallback((updater) => {
     setSavedRaw(prev => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      // Schedule sync after state settles
-      setTimeout(() => schedulePipelineSync(next), 0);
-      return next;
+      const joined = warmJoin(prev, warmRef.current);
+      const next = typeof updater === "function" ? updater(joined) : updater;
+      const {bare, moved} = warmSplit(next);
+      const keep = new Set(bare.map(warmKeyOf));
+      const gone = prev.map(warmKeyOf).filter(k=>k&&!keep.has(k));
+      // Schedule store and sync after state settles
+      setTimeout(() => { warmApply(moved, gone); schedulePipelineSync(bare); }, 0);
+      return bare;
     });
   }, [schedulePipelineSync]);
   // A warm-intro answer lives on its Pipeline card (one home): the Warm Intros page and the card pop-up both read and write it here.
   const openWarm = (item)=>{ if(!item){setNetworkPanelItem(null);return;} setNetworkPanelItem((item.id&&saved.find(s=>s.id===item.id))||pipelineMatch(item,saved)||item); };
-  const saveWarm = React.useCallback((id,analysis)=>{ setSaved(p=>p.map(s=>(s.id===id||(!s.id&&s.name===id))?{...s,networkAnalysis:analysis,networkAnalysedAt:new Date().toISOString()}:s)); },[setSaved]);
+  const saveWarm = React.useCallback((id,analysis)=>{ const card=savedBareRef.current.find(s=>s&&(s.id===id||(!s.id&&s.name===id))); const k=warmKeyOf(card); if(k&&analysis) warmApply({[k]:{analysis,at:new Date().toISOString()}},[]); },[]);
   const [chatContext,setChatContext]=useState(null);
   const [chatBrief,setChatBrief]=useState(null);
   const [chatMessages,setChatMessages]=useState(()=>storage.get("oos-chat-messages")||[{role:"assistant",content:"Hi! I'm your BD advisor. Ask me anything about the companies in your pipeline, who to chase next, or how to use the app.",id:"w1"}]);
@@ -8090,7 +8150,7 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
 
   // Pull data from Firebase on login, then start real-time listener
   useEffect(()=>{
-    let unsubPipeline = null;
+    let unsubPipeline = null, unsubWarm = null;
 
     const startSync = async () => {
       if (!window.HatiFirebase) return;
@@ -8113,8 +8173,26 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
       try {
         const fbPipeline = await window.HatiFirebase.getPipeline();
         if (fbPipeline !== null) {
-          storage.set("oos-saved", fbPipeline);
+          storage.set("oos-saved", warmSplit(fbPipeline).bare);
           setSaved(fbPipeline);
+        }
+
+        // ── Warm intro answers: pull, send up what only this computer has, clear out deleted companies' answers, then listen ──
+        if (window.HatiFirebase.getWarm) {
+          const fbWarm = await window.HatiFirebase.getWarm();   // null = could not read: nothing is confirmed, the Pipeline keeps carrying answers
+          if (fbWarm) {
+            warmConfirm(fbWarm);
+            warmApply(fbWarm, [], true);
+            if (fbPipeline !== null) {
+              const cards = new Set(warmSplit(fbPipeline).bare.map(warmKeyOf));
+              const orphans = Object.keys({...warmRef.current, ...fbWarm}).filter(k => !cards.has(k));
+              const localOrphans = orphans.filter(k => k in warmRef.current);
+              warmApply({}, localOrphans);   // also deletes their cloud copies
+              orphans.filter(k => (k in fbWarm) && !localOrphans.includes(k)).forEach(warmCloudDel);
+            }
+            for (const k in warmRef.current) if (!warmIsConfirmed(k, warmRef.current[k])) warmCloudPut(k, warmRef.current[k]);
+          }
+          unsubWarm = window.HatiFirebase.subscribeWarm((all, onServer) => { warmConfirm(onServer); warmApply(all, [], true); });
         }
       } catch(e) {}
 
@@ -8125,8 +8203,10 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
           if (Date.now() < ignoreFirebaseUntil.current) return;
           // Ignore if nothing changed
           const current = JSON.stringify(storage.get("oos-saved") || []);
-          const incoming = JSON.stringify(fbItems);
-          if (incoming === current) return;
+          const split = warmSplit(fbItems);
+          const incoming = JSON.stringify(split.bare);
+          // An answer a device on older code wrote onto a card is taken in, even when nothing else changed.
+          if (incoming === current) { warmApply(split.moved, []); return; }   // and sent to its own home
           // Apply update from other device
           storage.set("oos-saved", fbItems);
           setSaved(fbItems);
@@ -8139,11 +8219,12 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
     return () => {
       window.removeEventListener("hatifirebase:ready", startSync);
       if (unsubPipeline) unsubPipeline();
+      if (unsubWarm) unsubWarm();
     };
   }, []);
 
   // Save pipeline to localStorage on every change (Firebase write happens in schedulePipelineSync)
-  useEffect(()=>{ storage.set("oos-saved", saved); },[saved]);
+  useEffect(()=>{ storage.set("oos-saved", savedBare); },[savedBare]);
   useEffect(()=>{ storage.set("va-messages",vaMessages); },[vaMessages]);
 
   // HaTi Agent tab renders VibeAgentModule directly — no chatContext hijack needed
@@ -8157,7 +8238,7 @@ Be direct and specific. Reference the user's background. No generic advice. Max 
       if (!window.HatiFirebase || !window.HatiFirebase.isSignedIn()) return;
       // Block the real-time listener for 5 seconds to prevent echo
       ignoreFirebaseUntil.current = Date.now() + 5000;
-      window.HatiFirebase.syncPipeline(items).catch(e => {
+      window.HatiFirebase.syncPipeline(warmForCloud(items)).catch(e => {
         console.warn("[HaTi BD] Pipeline sync failed:", e);
         ignoreFirebaseUntil.current = 0; // reset on error so listener works again
       });
@@ -8799,6 +8880,38 @@ const FUNCTIONS_BASE = "https://us-central1-torqueos-51b4d.cloudfunctions.net";
           const data = snap.data();
           if (data && data.items) callback(data.items);
         }, err => console.error("Pipeline listener error:", err));
+    },
+
+    // ── WARM INTRO ANSWERS: one document per company, apart from the Pipeline ──
+    async saveWarm(key, entry) {
+      const user = auth.currentUser;
+      if (!user) return;
+      await db.doc(`users/${user.uid}/warmIntros/${encodeURIComponent(key)}`).set({ key, analysis: entry.analysis, at: entry.at || null });
+    },
+    async deleteWarm(key) {
+      const user = auth.currentUser;
+      if (!user) return;
+      await db.doc(`users/${user.uid}/warmIntros/${encodeURIComponent(key)}`).delete();
+    },
+    async getWarm() {
+      const user = auth.currentUser;
+      if (!user) return null;
+      try {
+        const snap = await db.collection(`users/${user.uid}/warmIntros`).get();
+        const out = {};
+        snap.forEach(d => { const x = d.data(); if (x && x.key && x.analysis) out[x.key] = { analysis: x.analysis, at: x.at || null }; });
+        return out;
+      } catch(e) { console.error("getWarm failed:", e); return null; }
+    },
+    subscribeWarm(callback) {
+      const user = auth.currentUser;
+      if (!user) return () => {};
+      return db.collection(`users/${user.uid}/warmIntros`).onSnapshot(snap => {
+        // onServer: only documents the cloud has accepted (a write still on its way may yet be refused)
+        const out = {}, onServer = {};
+        snap.forEach(d => { const x = d.data(); if (x && x.key && x.analysis) { out[x.key] = { analysis: x.analysis, at: x.at || null }; if (!d.metadata.hasPendingWrites) onServer[x.key] = out[x.key]; } });
+        callback(out, onServer);
+      }, err => console.error("Warm answers listener error:", err));
     },
 
     async getPipeline() {
